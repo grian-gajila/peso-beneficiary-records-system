@@ -1,0 +1,19 @@
+appId: com.peso.beneficiary-records
+productName: PESO Beneficiary Records System
+directories:
+  output: out/installer
+artifactName: ${productName}-${version}-Setup.${ext}
+win:
+  icon: icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  installerIcon: icon.ico
+  uninstallerIcon: icon.ico
+  installerHeaderIcon: icon.ico
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  license: installer/terms-and-privacy.txt
+  include: installer/uninstall.nsh
+  deleteAppDataOnUninstall: false

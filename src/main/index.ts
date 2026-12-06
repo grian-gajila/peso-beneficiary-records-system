@@ -1,5 +1,7 @@
 import { app, BrowserWindow, session } from 'electron';
 import { join } from 'node:path';
+import { stopLocalPostgres } from './database/local-postgres';
+import { isPackagedApp } from './runtime';
 import { getDatabase, pool } from './database/client';
 import { auditLogs } from './database/schema';
 import { SessionStore } from './infrastructure/session-store';
@@ -10,7 +12,7 @@ import { registerRecordHandlers } from './services/records';
 import { registerUserHandlers } from './services/users';
 
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
-const isDev = !app.isPackaged;
+const isDev = !isPackagedApp;
 const DEV_URL = MAIN_WINDOW_VITE_DEV_SERVER_URL;
 
 let mainWindow: BrowserWindow | null = null;
@@ -102,8 +104,19 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 
-  app.on('before-quit', () => {
-    void pool?.end();
+  let shutdownInProgress = false;
+  app.on('before-quit', (event) => {
+    if (shutdownInProgress) return;
+    shutdownInProgress = true;
+    event.preventDefault();
+    void (async () => {
+      await pool?.end();
+      if (isPackagedApp) await stopLocalPostgres();
+      app.exit(0);
+    })().catch((error: unknown) => {
+      console.error('[database:shutdown]', error);
+      app.exit(1);
+    });
   });
 });
 

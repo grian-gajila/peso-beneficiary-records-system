@@ -37,6 +37,12 @@ import logo from './assets/peso-logo.png';
 import './index.css';
 
 const loginFormSchema = ipcContracts['auth:login'].input;
+const initialAdminFormSchema = ipcContracts['auth:setup-admin'].input
+  .extend({ confirmPassword: z.string() })
+  .refine((value) => value.password === value.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword'],
+  });
 const createUserFormSchema = ipcContracts['users:create'].input
   .extend({ confirmPassword: z.string() })
   .refine((value) => value.password === value.confirmPassword, {
@@ -162,7 +168,7 @@ type Page =
   | 'users'
   | 'settings'
   | 'help';
-type AuthView = 'loading' | 'login' | 'app' | 'database' | 'bridge';
+type AuthView = 'loading' | 'setup' | 'login' | 'app' | 'database' | 'bridge';
 
 async function request<T>(channel: IpcChannel, input?: unknown): Promise<T> {
   const result: IpcResult<T> = await window.bms.invoke<T>(channel, input);
@@ -202,7 +208,6 @@ function App() {
   const [authView, setAuthView] = useState<AuthView>('loading');
   const [user, setUser] = useState<User | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
-  const [needsAdminSeed, setNeedsAdminSeed] = useState(false);
   const [page, setPage] = useState<Page>('dashboard');
   const [error, setError] = useState('');
 
@@ -225,9 +230,8 @@ function App() {
       }
 
       const setup = await request<{ needsSetup: boolean }>('auth:setup-status');
-      setNeedsAdminSeed(setup.needsSetup);
       if (setup.needsSetup) {
-        setAuthView('login');
+        setAuthView('setup');
         return;
       }
 
@@ -258,7 +262,18 @@ function App() {
     setError('');
     const signedIn = await request<User>('auth:login', { username, password });
     setUser(signedIn);
-    setNeedsAdminSeed(false);
+    setPage('dashboard');
+    setAuthView('app');
+  };
+
+  const createInitialAdmin = async (input: {
+    fullName: string;
+    username: string;
+    password: string;
+  }) => {
+    setError('');
+    const created = await request<User>('auth:setup-admin', input);
+    setUser(created);
     setPage('dashboard');
     setAuthView('app');
   };
@@ -348,17 +363,26 @@ function App() {
           </p>
         </div>
         <LoginForm onSubmit={signIn} />
-        {needsAdminSeed && (
-          <div className="setup-instructions">
-            <strong>Initial administrator account required</strong>
-            <span>
-              Create it once from the project folder. Its password will be
-              stored as an Argon2 hash.
-            </span>
-            <code>npm run admin:seed</code>
-            <span>Then reopen the app and sign in here.</span>
-          </div>
-        )}
+        {error && <ErrorNotice message={error} />}
+      </AuthShell>
+    );
+  }
+
+  if (authView === 'setup') {
+    return (
+      <AuthShell variant="login">
+        <div className="login-heading">
+          <p className="login-access-label">
+            <ShieldCheck size={14} />
+            First-time setup
+          </p>
+          <h1>Create the first administrator</h1>
+          <p className="auth-description">
+            This local database is empty. Set up an administrator account to
+            begin; this screen is disabled once an account exists.
+          </p>
+        </div>
+        <InitialAdminForm onSubmit={createInitialAdmin} />
         {error && <ErrorNotice message={error} />}
       </AuthShell>
     );
@@ -619,6 +643,103 @@ function LoginForm({
         disabled={busy}
       >
         {busy ? 'Signing in…' : 'Sign in'}
+      </button>
+    </form>
+  );
+}
+
+function InitialAdminForm({
+  onSubmit,
+}: {
+  onSubmit: (input: {
+    fullName: string;
+    username: string;
+    password: string;
+  }) => Promise<void>;
+}) {
+  const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError('');
+    const parsed = initialAdminFormSchema.safeParse({
+      fullName,
+      username,
+      password,
+      confirmPassword,
+    });
+    if (!parsed.success) {
+      setFormError(zodErrorMessage(parsed.error));
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await onSubmit({
+        fullName: parsed.data.fullName,
+        username: parsed.data.username,
+        password: parsed.data.password,
+      });
+    } catch (reason) {
+      setFormError(
+        reason instanceof Error
+          ? reason.message
+          : 'Unable to create the administrator account.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="auth-form" noValidate onSubmit={submit}>
+      <label>
+        Full name
+        <input
+          autoComplete="name"
+          value={fullName}
+          onChange={(event) => setFullName(event.target.value)}
+        />
+      </label>
+      <label>
+        Username
+        <input
+          autoComplete="username"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+        />
+      </label>
+      <label>
+        Password
+        <PasswordInput
+          autoComplete="new-password"
+          value={password}
+          onChange={setPassword}
+        />
+      </label>
+      <label>
+        Confirm password
+        <PasswordInput
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+        />
+      </label>
+      <p className="muted-copy">
+        Use at least 12 characters. The password is stored as a secure hash.
+      </p>
+      {formError && <ErrorNotice message={formError} />}
+      <button
+        className="primary-button full-button"
+        type="submit"
+        disabled={busy}
+      >
+        {busy ? 'Creating account…' : 'Create administrator'}
       </button>
     </form>
   );

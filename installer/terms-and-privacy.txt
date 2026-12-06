@@ -1,0 +1,86 @@
+PESO BENEFICIARY RECORDS SYSTEM
+APPLICATION TERMS OF USE AND PRIVACY NOTICE
+
+These terms explain the basic use of the PESO Beneficiary Records System
+(the "Application") and how the Application handles information on the
+computer where it is installed. They describe the Application's features;
+they do not determine whether an operator is authorized to collect or use
+particular information.
+
+1. USING THE APPLICATION
+
+Use the Application only if you are authorized by the person or organization
+that operates it. Keep your account credentials confidential, sign out when
+you leave the computer, and do not access, copy, or disclose records unless
+your assigned responsibilities allow it.
+
+The operator is responsible for deciding what information to enter, who may
+use it, and how the Application is used in that environment. The Application
+does not grant permission to collect or process information and does not
+replace the operator's own policies or procedures.
+
+2. INFORMATION THE APPLICATION HANDLES
+
+The Application can store information imported from Excel workbooks, including
+names, birth dates, contact details, locations, program and employment details,
+family or household details, income, and other fields in the workbook.
+Depending on the workbook, records may also contain identification numbers or
+payment-account details. The Application retains source-row data for review;
+certain TUPAD identification-number and e-payment columns are redacted from
+that copy and stored separately in encrypted form.
+
+The Application also stores account details such as names, usernames, roles,
+password hashes, account status, and timestamps. It records login attempts,
+administrative actions, and import history, including workbook names and
+import details. Passwords are stored as hashes, not as readable passwords.
+
+3. WHERE INFORMATION IS STORED AND SENT
+
+In its packaged configuration, the Application stores its database on the
+computer where it is installed, under the signed-in Windows user's application
+data folder. Its PostgreSQL service listens on the local computer only. The
+Application does not provide cloud accounts, cloud synchronization, or an
+analytics service, and it does not include a feature that sends beneficiary
+records to a remote service.
+
+The Application encrypts imported identification-number and payment-account
+values in certain TUPAD records. This does not mean the entire database or
+computer is encrypted. Anyone with sufficient access to the computer or its
+files may be able to access other stored information. Protect the Windows
+account and device, use available disk-encryption and security controls, and
+store backups only in locations approved by the operator.
+
+4. ACCESS, RETENTION, AND DELETION
+
+Application accounts control access to features. Administrators can manage
+accounts and import workbooks; signed-in users can access the features
+available to their roles. The Application does not automatically delete
+records on a retention schedule. The operator is responsible for deciding how
+long records should be kept and for managing backups.
+
+When uninstalling, the installer asks whether to delete the local database.
+Choosing deletion can permanently remove records from this computer. Keeping
+the data leaves it on the computer after the Application is removed. This
+choice does not delete separate copies or backups made outside the Application.
+
+5. PRIVACY QUESTIONS AND OPERATOR RESPONSIBILITIES
+
+The person or organization operating the Application determines the purposes
+for which information is used and is responsible for responding to questions
+or requests about records entered into it. Contact that operator through the
+contact method provided where the Application was installed. The Application
+does not include a separate privacy-request service.
+
+Before importing information, the operator should ensure that the import is
+appropriate for its use of the Application and that access, retention, backup,
+and deletion are managed responsibly. Users should promptly report suspected
+loss of a device, unauthorized access, or accidental disclosure to the
+operator.
+
+6. AVAILABILITY
+
+The Application is provided as software for local record management. It may
+contain errors or become unavailable, and local data may be lost through
+hardware failure, user action, or other events. The operator should maintain
+and verify appropriate backups. Nothing in these terms limits rights that
+cannot legally be limited.

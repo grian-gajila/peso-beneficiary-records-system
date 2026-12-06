@@ -1,5 +1,5 @@
 import { hash, verify } from '@node-rs/argon2';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 import { getDatabase } from '../database/client';
 import { loginAttempts, users } from '../database/schema';
@@ -20,6 +20,57 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
         .from(users)
         .limit(1);
       return { needsSetup: !existing };
+    },
+  });
+
+  defineHandler('auth:setup-admin', {
+    audited: true,
+    run: async (input, { sessions }) => {
+      const passwordHash = await hash(input.password);
+      const admin = await getDatabase().transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(1784621301)`);
+        const [existing] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .limit(1);
+        if (existing) {
+          throw new AppError(
+            'CONFLICT',
+            'An account already exists. Sign in with an administrator account.',
+          );
+        }
+
+        const [created] = await tx
+          .insert(users)
+          .values({
+            fullName: input.fullName,
+            username: input.username.toLowerCase(),
+            passwordHash,
+            role: 'admin',
+          })
+          .returning({
+            userId: users.id,
+            username: users.username,
+            fullName: users.fullName,
+            role: users.role,
+          });
+        if (!created) {
+          throw new AppError(
+            'INTERNAL',
+            'Administrator account was not created.',
+          );
+        }
+        return created;
+      });
+
+      const sessionUser: SessionUser = {
+        userId: admin.userId,
+        username: admin.username,
+        fullName: admin.fullName,
+        role: 'admin',
+      };
+      sessions.create(sessionUser);
+      return sessionUser;
     },
   });
 

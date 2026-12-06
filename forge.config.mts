@@ -7,13 +7,24 @@ import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 
+const buildIdentifier =
+  process.env.PESO_BUILD_IDENTIFIER ?? `${Date.now()}-${process.pid}`;
+
 const config: ForgeConfig = {
+  buildIdentifier,
   packagerConfig: {
     asar: true,
+    icon: 'icon.ico',
+    extraResource: [
+      '.build/postgresql-runtime',
+      'src/main/database/migrations',
+    ],
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
+    new MakerSquirrel({}) as unknown as NonNullable<
+      ForgeConfig['makers']
+    >[number],
     new MakerZIP({}, ['darwin']),
     new MakerRpm({}),
     new MakerDeb({}),

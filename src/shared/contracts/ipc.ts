@@ -10,6 +10,19 @@ export type ProgramFilter = z.infer<typeof programFilterSchema>;
 export const ipcContracts = {
   'system:status': { input: z.object({}), public: true },
   'auth:setup-status': { input: z.object({}), public: true },
+  'auth:setup-admin': {
+    input: z.object({
+      fullName: z.string().trim().min(2).max(200),
+      username: z
+        .string()
+        .trim()
+        .min(3)
+        .max(64)
+        .regex(/^[a-zA-Z0-9._-]+$/),
+      password: z.string().min(12).max(256),
+    }),
+    public: true,
+  },
   'auth:login': {
     input: z.object({
       username: z.string().trim().min(1).max(64),

@@ -1,6 +1,7 @@
 export const CHANNELS = [
   'system:status',
   'auth:setup-status',
+  'auth:setup-admin',
   'auth:login',
   'auth:logout',
   'auth:session',
