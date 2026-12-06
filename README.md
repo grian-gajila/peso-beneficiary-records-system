@@ -9,16 +9,14 @@ A desktop application for searching beneficiary records stored in a local databa
 - Administrator-only user management with account activation and password resets
 - Database-backed dashboard and paginated AICS/TUPAD record search
 - Record details and CSV export of the visible search page
-- Administrator-only XLSX import with worksheet preview, validation, duplicate detection, and all-or-nothing or partial import modes
+- Administrator-only XLSX import with worksheet preview, all-row imports, and previously imported filename detection
 - Administrator-only import history
 
 Imports use the AICS and TUPAD column layouts supplied for this project. The importer rejects
-workbooks that do not match those layouts, displays row validation and duplicate counts before
-writing, and never shows ID or e-payment account values in the preview. TUPAD ID and payment
-account values are encrypted with an operating-system-protected key before database storage.
-Because real workbook files were not provided for validation, test both templates on a copy of
-your database first, especially AICS family-member columns. The app does not create sample or
-fabricated beneficiary data.
+workbooks that do not match those layouts, imports every non-empty row, and stops a workbook
+whose filename or exact contents have already been committed to the database. TUPAD ID and
+payment account values are encrypted with an operating-system-protected key before database
+storage. The app does not create sample or fabricated beneficiary data.
 
 Administrators can create staff or admin accounts, update usernames and roles,
 activate or deactivate accounts, and reset passwords from Manage users. Passwords

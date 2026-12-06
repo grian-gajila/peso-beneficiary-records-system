@@ -10,7 +10,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { app, dialog, safeStorage } from 'electron';
 import ExcelJS from 'exceljs';
-import { eq, isNotNull, or } from 'drizzle-orm';
+import { and, eq, isNotNull, or, sql } from 'drizzle-orm';
 import { getDatabase } from '../database/client';
 import {
   aicsDetails,
@@ -758,6 +758,45 @@ function getStaged(id: string, userId: string): StagedImport {
   return staged;
 }
 
+function canonicalFileName(fileName: string): string {
+  return basename(fileName).trim().toLowerCase();
+}
+
+function importedFileCondition(fileName: string, fileSha256: string) {
+  const normalizedFileName = canonicalFileName(fileName);
+  const storedFileName = sql`lower(trim(${importBatches.fileName}))`;
+  return and(
+    eq(importBatches.status, 'committed'),
+    or(
+      eq(importBatches.fileSha256, fileSha256),
+      sql`(
+        ${storedFileName} = ${normalizedFileName}
+        OR (
+          right(${storedFileName}, length(${normalizedFileName})) = ${normalizedFileName}
+          AND substr(
+            ${storedFileName},
+            length(${storedFileName}) - length(${normalizedFileName}),
+            1
+          ) IN ('/', chr(92))
+        )
+      )`,
+    ),
+  );
+}
+
+function alreadyImportedFileError(
+  fileName: string,
+  existing: { fileName: string | null; program: string },
+): AppError {
+  const sameName =
+    existing.fileName &&
+    canonicalFileName(existing.fileName) === canonicalFileName(fileName);
+  const description = sameName
+    ? `The file "${basename(fileName)}" has already been imported as ${existing.program}.`
+    : `This workbook has already been imported${existing.fileName ? ` as "${existing.fileName}"` : ''} (${existing.program}).`;
+  return new AppError('CONFLICT', description);
+}
+
 async function insertInChunks<T>(
   rows: T[],
   insert: (chunk: T[]) => Promise<unknown>,
@@ -781,6 +820,19 @@ async function stageWorkbook(
   if (file.byteLength > MAX_FILE_BYTES) {
     throw new AppError('VALIDATION', 'Workbook must be 20 MB or smaller.');
   }
+
+  const sourceFileName = basename(fileName).trim();
+  const fileSha256 = createHash('sha256').update(file).digest('hex');
+  const [existingImport] = await getDatabase()
+    .select({
+      fileName: importBatches.fileName,
+      program: importBatches.program,
+    })
+    .from(importBatches)
+    .where(importedFileCondition(sourceFileName, fileSha256))
+    .limit(1);
+  if (existingImport)
+    throw alreadyImportedFileError(sourceFileName, existingImport);
 
   const workbook = new ExcelJS.Workbook();
   const workbookBuffer = new ArrayBuffer(file.byteLength);
@@ -822,8 +874,8 @@ async function stageWorkbook(
     id: batchId,
     program,
     userId: administrator.userId,
-    fileName: basename(fileName),
-    fileSha256: createHash('sha256').update(file).digest('hex'),
+    fileName: sourceFileName,
+    fileSha256,
     createdAt: Date.now(),
     sheets,
     selectedSheet: null,
@@ -927,6 +979,26 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
           ? await getEncryptionKey()
           : null;
       const result = await getDatabase().transaction(async (tx) => {
+        const importIdentityLocks = [
+          `filename:${canonicalFileName(staged.fileName)}`,
+          `sha256:${staged.fileSha256}`,
+        ].sort();
+        for (const lockKey of importIdentityLocks) {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(41395, hashtext(${lockKey}))`,
+          );
+        }
+        const [existingImport] = await tx
+          .select({
+            fileName: importBatches.fileName,
+            program: importBatches.program,
+          })
+          .from(importBatches)
+          .where(importedFileCondition(staged.fileName, staged.fileSha256))
+          .limit(1);
+        if (existingImport)
+          throw alreadyImportedFileError(staged.fileName, existingImport);
+
         const [batch] = await tx
           .insert(importBatches)
           .values({
