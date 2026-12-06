@@ -62,7 +62,6 @@ export const ipcContracts = {
   'import:commit': {
     input: z.object({
       batchId: z.string().uuid(),
-      mode: z.enum(['atomic', 'partial']),
     }),
     public: false,
   },

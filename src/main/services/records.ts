@@ -11,14 +11,11 @@ function displayName(record: {
   lastName: string;
   extensionName: string | null;
 }): string {
-  return [
-    record.firstName,
-    record.middleName,
-    record.lastName,
-    record.extensionName,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  return (
+    [record.firstName, record.middleName, record.lastName, record.extensionName]
+      .filter(Boolean)
+      .join(' ') || 'Unidentified record'
+  );
 }
 
 function escapeLike(value: string): string {
@@ -161,8 +158,8 @@ export function registerRecordHandlers(defineHandler: DefineHandler): void {
                 sql`${beneficiaryRecords.id}::text ILIKE ${pattern}`,
                 sql`EXISTS (
                   SELECT 1
-                  FROM jsonb_each_text(${beneficiaryRecords.raw} - 'sourceRowNumber') AS search_values(value)
-                  WHERE search_values.value ILIKE ${pattern}
+                  FROM jsonb_each_text(${beneficiaryRecords.raw} - 'sourceRowNumber') AS search_values(search_key, search_value)
+                  WHERE search_values.search_value ILIKE ${pattern}
                 )`,
               ];
               const digits = term.replace(/\D/g, '');
@@ -238,6 +235,7 @@ export function registerRecordHandlers(defineHandler: DefineHandler): void {
           streetPurok: beneficiaryRecords.streetPurok,
           contactNumber: beneficiaryRecords.contactNumber,
           recordDate: beneficiaryRecords.recordDate,
+          raw: beneficiaryRecords.raw,
         })
         .from(beneficiaryRecords)
         .where(eq(beneficiaryRecords.id, input.id))

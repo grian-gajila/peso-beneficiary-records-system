@@ -1,43 +1,6 @@
 # PESO Beneficiary Records
 
-A desktop application for searching beneficiary records stored in a local PostgreSQL database.
-The application uses Electron, React, Drizzle ORM, and the PostgreSQL driver.
-
-## Local setup
-
-1. Install PostgreSQL and create a database, for example `peso_beneficiary_records`.
-2. Copy `.env.example` to `.env` and set `BMS_DATABASE_URL` to your local connection string:
-
-   ```text
-   postgresql://postgres:YOUR_PASSWORD@localhost:5432/peso_beneficiary_records
-   ```
-
-3. Install dependencies and apply the existing schema:
-
-   ```powershell
-   npm install
-   npm run db:migrate
-   npm run admin:seed
-   ```
-
-   `admin:seed` prompts for the initial administrator details in the terminal.
-   The password is not echoed and is stored as an Argon2 hash. Run this only
-   when the database has no users.
-
-4. Start the application. It always opens on the login screen:
-
-   ```powershell
-   npm start
-   ```
-
-If the database has no user accounts, the login screen tells you to run
-`npm run admin:seed`. Once the initial admin exists, sign in through the app.
-Administrators can create and manage later accounts in the Manage users area.
-Use a unique password with at least 12 characters.
-
-The development app reads `.env` from the project directory. A packaged application does not
-include `.env`; configure `BMS_DATABASE_URL` in the Windows environment before launching it.
-Do not commit `.env` or send the connection string to anyone.
+A desktop application for searching beneficiary records stored in a local database.
 
 ## Available features
 

@@ -10,14 +10,13 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { app, dialog, safeStorage } from 'electron';
 import ExcelJS from 'exceljs';
-import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { eq, isNotNull, or } from 'drizzle-orm';
 import { getDatabase } from '../database/client';
 import {
   aicsDetails,
   aicsFamilyMembers,
   beneficiaryRecords,
   importBatches,
-  importRows,
   tupadDetails,
 } from '../database/schema';
 import { AppError, type createHandlerFactory } from '../ipc/define-handler';
@@ -93,18 +92,14 @@ type ParsedRow = {
     skillsTrainingNeeded: string | null;
   } | null;
   familyMembers: FamilyMember[];
-  errors: string[];
   fingerprint: string;
 };
 
-type PreviewStatus = 'valid' | 'invalid' | 'duplicate';
 type PreviewRow = {
   sourceRowNumber: number;
   name: string;
   birthdate: string | null;
   barangay: string | null;
-  status: PreviewStatus;
-  message: string | null;
 };
 
 type ParsedSheet = {
@@ -275,8 +270,13 @@ function parseDateParts(
   return dateIso(Number(text(yearValue)), month, Number(text(dayValue)));
 }
 
-function nullableText(value: CellValue): string | null {
-  return text(value) || null;
+function nullableText(value: CellValue, maxLength?: number): string | null {
+  const source = text(value);
+  return source
+    ? maxLength === undefined
+      ? source
+      : source.slice(0, maxLength)
+    : null;
 }
 
 function parseNumber(value: CellValue): number | null {
@@ -288,28 +288,24 @@ function parseNumber(value: CellValue): number | null {
 
 function parseMoney(value: CellValue): string | null {
   const parsed = parseNumber(value);
-  return parsed === null ? null : parsed.toFixed(2);
+  return parsed === null || parsed > 9_999_999_999.99
+    ? null
+    : parsed.toFixed(2);
 }
 
-function normalizeSex(
-  value: CellValue,
-  errors: string[],
-  label: string,
-): string | null {
+function normalizeSex(value: CellValue): string | null {
   const source = text(value).toLowerCase();
   if (!source) return null;
   if (source === 'm' || source === 'male') return 'male';
   if (source === 'f' || source === 'female') return 'female';
-  errors.push(`${label} must be M/F or male/female.`);
   return null;
 }
 
-function parsePreference(value: CellValue, errors: string[]): 'Y' | 'N' | null {
+function parsePreference(value: CellValue): 'Y' | 'N' | null {
   const source = text(value).trim().toUpperCase();
   if (!source) return null;
   if (source === 'Y' || source === 'YES') return 'Y';
   if (source === 'N' || source === 'NO') return 'N';
-  errors.push('Wage/self-employment preference must be Y or N.');
   return null;
 }
 
@@ -338,9 +334,9 @@ function parseFamilyMember(value: CellValue): FamilyMember | null {
   const firstName = givenNames.shift() ?? '';
   if (!lastName || !firstName) return null;
   return {
-    lastName,
-    firstName,
-    middleName: givenNames.join(' ') || null,
+    lastName: lastName.slice(0, 100),
+    firstName: firstName.slice(0, 100),
+    middleName: givenNames.join(' ').slice(0, 100) || null,
     birthdate: date,
   };
 }
@@ -468,7 +464,6 @@ function createParsedRow(
   values: CellValue[],
   sourceRowNumber: number,
 ): ParsedRow {
-  const errors: string[] = [];
   let firstName: string;
   let middleName: string | null;
   let lastName: string;
@@ -489,33 +484,30 @@ function createParsedRow(
   const familyMembers: FamilyMember[] = [];
 
   if (program === 'TUPAD') {
-    firstName = text(values[1]);
-    middleName = nullableText(values[2]);
-    lastName = text(values[3]);
-    extensionName = nullableText(values[4]);
+    firstName = text(values[1]).slice(0, 100);
+    middleName = nullableText(values[2], 100);
+    lastName = text(values[3]).slice(0, 100);
+    extensionName = nullableText(values[4], 20);
     birthdate = parseDate(values[5]);
-    barangay = nullableText(values[6]);
-    cityMunicipality = nullableText(values[7]);
-    province = nullableText(values[8]);
-    district = nullableText(values[9]);
-    contactNumber = nullableText(values[12]);
-    sex = normalizeSex(values[16], errors, 'Sex');
-    civilStatus = nullableText(values[17]);
+    barangay = nullableText(values[6], 100);
+    cityMunicipality = nullableText(values[7], 100);
+    province = nullableText(values[8], 100);
+    district = nullableText(values[9], 100);
+    contactNumber = nullableText(values[12], 32);
+    sex = normalizeSex(values[16]);
+    civilStatus = nullableText(values[17], 20);
     tupad = {
-      idType: nullableText(values[10]),
+      idType: nullableText(values[10], 64),
       idNumber: nullableText(values[11]),
       epaymentAccount: nullableText(values[13]),
-      beneficiaryType: nullableText(values[14]),
-      occupation: nullableText(values[15]),
+      beneficiaryType: nullableText(values[14], 100),
+      occupation: nullableText(values[15], 150),
       averageMonthlyIncome: parseMoney(values[19]),
       dependentRaw: nullableText(values[20]),
-      wantsWageOrSelfEmployment: parsePreference(values[21], errors),
+      wantsWageOrSelfEmployment: parsePreference(values[21]),
       skillsTrainingNeeded: nullableText(values[22]),
       relationshipToDependentRaw: nullableText(values[23]),
     };
-    if (text(values[19]) && tupad.averageMonthlyIncome === null) {
-      errors.push('Average monthly income must be a non-negative number.');
-    }
   } else {
     const relationshipColumn = labels.findIndex((label) =>
       normalizeHeader(label).includes('relationshiptobeneficiary'),
@@ -527,94 +519,63 @@ function createParsedRow(
       normalizeHeader(label).includes('familymember') ? [index] : [],
     );
 
-    lastName = text(values[2]);
-    firstName = text(values[3]);
-    middleName = nullableText(values[4]);
-    extensionName = nullableText(values[5]);
-    region = nullableText(values[6]);
-    province = nullableText(values[7]);
-    cityMunicipality = nullableText(values[8]);
-    barangay = nullableText(values[9]);
-    streetPurok = nullableText(values[10]);
-    contactNumber = nullableText(values[11]);
+    lastName = text(values[2]).slice(0, 100);
+    firstName = text(values[3]).slice(0, 100);
+    middleName = nullableText(values[4], 100);
+    extensionName = nullableText(values[5], 20);
+    region = nullableText(values[6], 100);
+    province = nullableText(values[7], 100);
+    cityMunicipality = nullableText(values[8], 100);
+    barangay = nullableText(values[9], 100);
+    streetPurok = nullableText(values[10], 200);
+    contactNumber = nullableText(values[11], 32);
     recordDate = parseDate(values[1]);
     birthdate = parseDateParts(values[12], values[13], values[14]);
-    sex = normalizeSex(values[16], errors, 'Client sex');
-    civilStatus = nullableText(values[17]);
+    sex = normalizeSex(values[16]);
+    civilStatus = nullableText(values[17], 20);
 
-    const beneficiarySex = normalizeSex(
-      aicsValue(30),
-      errors,
-      'Beneficiary sex',
-    );
-    const householdCount = parseNumber(values[18]);
+    const beneficiarySex = normalizeSex(aicsValue(30));
+    const householdValue = parseNumber(values[18]);
+    const householdCount =
+      householdValue !== null &&
+      Number.isInteger(householdValue) &&
+      householdValue <= 2_147_483_647
+        ? householdValue
+        : null;
     const salary = parseMoney(values[20]);
-    if (text(values[1]) && !recordDate)
-      errors.push('Client date could not be read.');
-    if (
-      [values[12], values[13], values[14]].some((value) => text(value)) &&
-      !birthdate
-    ) {
-      errors.push('Client birthdate could not be read.');
-    }
-    if (
-      [aicsValue(26), aicsValue(27), aicsValue(28)].some((value) =>
-        text(value),
-      ) &&
-      !parseDateParts(aicsValue(26), aicsValue(27), aicsValue(28))
-    ) {
-      errors.push('Beneficiary birthdate could not be read.');
-    }
-    if (householdCount !== null && !Number.isInteger(householdCount)) {
-      errors.push('Number of family members must be a whole number.');
-    }
     aics = {
       householdMemberCount:
         householdCount === null || !Number.isInteger(householdCount)
           ? null
           : householdCount,
-      occupation: nullableText(values[19]),
+      occupation: nullableText(values[19], 150),
       salary,
-      relationshipToBeneficiary: nullableText(aicsValue(21)),
-      beneficiaryLastName: nullableText(aicsValue(22)),
-      beneficiaryFirstName: nullableText(aicsValue(23)),
-      beneficiaryMiddleName: nullableText(aicsValue(24)),
-      beneficiaryExtensionName: nullableText(aicsValue(25)),
+      relationshipToBeneficiary: nullableText(aicsValue(21), 64),
+      beneficiaryLastName: nullableText(aicsValue(22), 100),
+      beneficiaryFirstName: nullableText(aicsValue(23), 100),
+      beneficiaryMiddleName: nullableText(aicsValue(24), 100),
+      beneficiaryExtensionName: nullableText(aicsValue(25), 20),
       beneficiaryBirthdate: parseDateParts(
         aicsValue(26),
         aicsValue(27),
         aicsValue(28),
       ),
       beneficiarySex,
-      beneficiaryCivilStatus: nullableText(aicsValue(31)),
+      beneficiaryCivilStatus: nullableText(aicsValue(31), 20),
     };
-    if (text(values[18]) && householdCount === null) {
-      errors.push('Number of family members must be a non-negative number.');
-    }
-    if (text(values[20]) && salary === null)
-      errors.push('Salary must be a non-negative number.');
-
     for (const index of familyMemberColumns) {
       const familyText = text(values[index]);
       if (!familyText) continue;
       const member = parseFamilyMember(familyText);
       if (member) familyMembers.push(member);
-      else
-        errors.push(`Family member in column ${index + 1} could not be read.`);
     }
   }
-
-  if (program === 'TUPAD' && text(values[5]) && !birthdate) {
-    errors.push('Birthdate could not be read.');
-  }
-  if (!firstName) errors.push('First name is required.');
-  if (!lastName) errors.push('Last name is required.');
 
   const firstNameNorm = normalize(firstName);
   const lastNameNorm = normalize(lastName);
   const fullNameNorm = normalize(
     [firstName, middleName, lastName, extensionName].filter(Boolean).join(' '),
-  );
+  ).slice(0, 320);
   const contactNumberNorm = contactNumber?.replace(/\D/g, '') || null;
   const fingerprint = recordFingerprint(program, {
     fullNameNorm,
@@ -627,9 +588,10 @@ function createParsedRow(
 
   return {
     sourceRowNumber,
-    name: [firstName, middleName, lastName, extensionName]
-      .filter(Boolean)
-      .join(' '),
+    name:
+      [firstName, middleName, lastName, extensionName]
+        .filter(Boolean)
+        .join(' ') || `Unidentified row ${sourceRowNumber}`,
     record: {
       program,
       recordDate,
@@ -657,7 +619,6 @@ function createParsedRow(
     aics,
     tupad,
     familyMembers,
-    errors,
     fingerprint,
   };
 }
@@ -692,14 +653,6 @@ function parseWorksheet(
     );
     if (values.every((value) => !text(value))) continue;
     const parsedRow = createParsedRow(program, labels, values, rowNumber);
-    if (
-      program === 'TUPAD' &&
-      [12, 14].some((column) => typeof row.getCell(column).value === 'number')
-    ) {
-      parsedRow.errors.push(
-        'ID and payment account cells must be stored as text to preserve all digits.',
-      );
-    }
     rows.push(parsedRow);
     if (rows.length > MAX_ROWS) {
       throw new AppError(
@@ -803,66 +756,6 @@ function getStaged(id: string, userId: string): StagedImport {
     );
   }
   return staged;
-}
-
-async function findExistingFingerprints(
-  rows: ParsedRow[],
-  program: Program,
-): Promise<Set<string>> {
-  const fingerprints = [
-    ...new Set(
-      rows
-        .filter((row) => row.errors.length === 0)
-        .map((row) => row.fingerprint),
-    ),
-  ];
-  if (!fingerprints.length) return new Set();
-  const existing = await getDatabase()
-    .select({ fingerprint: beneficiaryRecords.rowFingerprint })
-    .from(beneficiaryRecords)
-    .where(
-      and(
-        eq(beneficiaryRecords.program, program),
-        inArray(beneficiaryRecords.rowFingerprint, fingerprints),
-      ),
-    );
-  return new Set(existing.map((row) => row.fingerprint));
-}
-
-function classifyRows(rows: ParsedRow[], existing: Set<string>): PreviewRow[] {
-  const seen = new Set<string>();
-  return rows.map((row) => {
-    if (row.errors.length) {
-      return {
-        sourceRowNumber: row.sourceRowNumber,
-        name: row.name || 'Unidentified row',
-        birthdate: row.record.birthdate,
-        barangay: row.record.barangay,
-        status: 'invalid',
-        message: row.errors.join(' '),
-      };
-    }
-    if (existing.has(row.fingerprint) || seen.has(row.fingerprint)) {
-      seen.add(row.fingerprint);
-      return {
-        sourceRowNumber: row.sourceRowNumber,
-        name: row.name,
-        birthdate: row.record.birthdate,
-        barangay: row.record.barangay,
-        status: 'duplicate',
-        message: 'A matching record is already in this file or database.',
-      };
-    }
-    seen.add(row.fingerprint);
-    return {
-      sourceRowNumber: row.sourceRowNumber,
-      name: row.name,
-      birthdate: row.record.birthdate,
-      barangay: row.record.barangay,
-      status: 'valid',
-      message: null,
-    };
-  });
 }
 
 async function insertInChunks<T>(
@@ -993,23 +886,18 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
           'The selected worksheet is not available.',
         );
       staged.selectedSheet = sheetName;
-
-      const duplicates = await findExistingFingerprints(
-        sheet.rows,
-        staged.program,
-      );
-      const rows = classifyRows(sheet.rows, duplicates);
-      const invalid = rows.filter((row) => row.status === 'invalid').length;
-      const duplicate = rows.filter((row) => row.status === 'duplicate').length;
+      const rows: PreviewRow[] = sheet.rows.map((row) => ({
+        sourceRowNumber: row.sourceRowNumber,
+        name: row.name,
+        birthdate: row.record.birthdate,
+        barangay: row.record.barangay,
+      }));
       return {
         batchId,
         program: staged.program,
         fileName: staged.fileName,
         sheetName,
         rowCount: rows.length,
-        validCount: rows.length - invalid - duplicate,
-        invalidCount: invalid,
-        duplicateCount: duplicate,
         rows: rows.slice(0, 50),
         hasMore: rows.length > 50,
       };
@@ -1019,7 +907,7 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
   defineHandler('import:commit', {
     adminOnly: true,
     audited: true,
-    run: async ({ batchId, mode }, { user }) => {
+    run: async ({ batchId }, { user }) => {
       const administrator = requireAdministrator(user);
       const staged = getStaged(batchId, administrator.userId);
       if (!staged.selectedSheet) {
@@ -1034,23 +922,8 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
           'NOT_FOUND',
           'The selected worksheet is not available.',
         );
-      const existing = await findExistingFingerprints(
-        sheet.rows,
-        staged.program,
-      );
-      const previewRows = classifyRows(sheet.rows, existing);
-      const validRows = sheet.rows.filter(
-        (row, index) => previewRows[index]?.status === 'valid',
-      );
-      const invalidRows = sheet.rows.filter(
-        (row, index) => previewRows[index]?.status === 'invalid',
-      );
-      const duplicateRows = sheet.rows.filter(
-        (row, index) => previewRows[index]?.status === 'duplicate',
-      );
-
       const key =
-        staged.program === 'TUPAD' && validRows.length > 0
+        staged.program === 'TUPAD' && sheet.rows.length > 0
           ? await getEncryptionKey()
           : null;
       const result = await getDatabase().transaction(async (tx) => {
@@ -1065,7 +938,7 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
             mapping: {
               template: `${staged.program.toLowerCase()}_template_v1`,
             },
-            mode,
+            mode: 'all',
             status: 'staged',
             importedBy: administrator.userId,
           })
@@ -1073,74 +946,8 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
         if (!batch)
           throw new AppError('INTERNAL', 'Import batch could not be created.');
 
-        if (
-          mode === 'atomic' &&
-          (invalidRows.length > 0 || duplicateRows.length > 0)
-        ) {
-          const rejected = [
-            ...invalidRows.map((row) => ({
-              batchId: batch.id,
-              sourceRowNumber: row.sourceRowNumber,
-              classification: 'invalid',
-              message: row.errors.join(' '),
-              raw: row.record.raw,
-            })),
-            ...duplicateRows.map((row) => ({
-              batchId: batch.id,
-              sourceRowNumber: row.sourceRowNumber,
-              classification: 'duplicate',
-              message: 'A matching record is already in this file or database.',
-              raw: row.record.raw,
-            })),
-          ];
-          await insertInChunks(rejected, (chunk) =>
-            tx.insert(importRows).values(chunk),
-          );
-          await tx
-            .update(importBatches)
-            .set({
-              status: 'failed',
-              totals: {
-                total: sheet.rows.length,
-                imported: 0,
-                duplicates: duplicateRows.length,
-                invalid: invalidRows.length,
-              },
-              committedAt: new Date(),
-            })
-            .where(eq(importBatches.id, batch.id));
-          return {
-            batchId: batch.id,
-            status: 'failed',
-            imported: 0,
-            duplicates: duplicateRows.length,
-            invalid: invalidRows.length,
-          };
-        }
-
-        const rejected = [
-          ...invalidRows.map((row) => ({
-            batchId: batch.id,
-            sourceRowNumber: row.sourceRowNumber,
-            classification: 'invalid',
-            message: row.errors.join(' '),
-            raw: row.record.raw,
-          })),
-          ...duplicateRows.map((row) => ({
-            batchId: batch.id,
-            sourceRowNumber: row.sourceRowNumber,
-            classification: 'duplicate',
-            message: 'A matching record is already in this file or database.',
-            raw: row.record.raw,
-          })),
-        ];
-        await insertInChunks(rejected, (chunk) =>
-          tx.insert(importRows).values(chunk),
-        );
-
         let imported = 0;
-        let concurrentDuplicates = 0;
-        for (const row of validRows) {
+        for (const row of sheet.rows) {
           const [record] = await tx
             .insert(beneficiaryRecords)
             .values({
@@ -1148,32 +955,13 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
               importBatchId: batch.id,
               sourceRowNumber: row.sourceRowNumber,
             })
-            .onConflictDoNothing({
-              target: [
-                beneficiaryRecords.program,
-                beneficiaryRecords.rowFingerprint,
-              ],
-            })
             .returning({ id: beneficiaryRecords.id });
 
-          if (!record) {
-            if (mode === 'atomic') {
-              throw new AppError(
-                'CONFLICT',
-                'A matching record was added during import. No records were imported; preview the worksheet again.',
-              );
-            }
-            concurrentDuplicates += 1;
-            await tx.insert(importRows).values({
-              batchId: batch.id,
-              sourceRowNumber: row.sourceRowNumber,
-              classification: 'duplicate',
-              message:
-                'A matching record was added while this import was being committed.',
-              raw: row.record.raw,
-            });
-            continue;
-          }
+          if (!record)
+            throw new AppError(
+              'INTERNAL',
+              'Imported record could not be saved.',
+            );
 
           if (row.aics) {
             await tx
@@ -1215,26 +1003,21 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
           imported += 1;
         }
 
-        const duplicates = duplicateRows.length + concurrentDuplicates;
         await tx
           .update(importBatches)
           .set({
-            status: imported > 0 ? 'committed' : 'failed',
+            status: 'committed',
             totals: {
               total: sheet.rows.length,
               imported,
-              duplicates,
-              invalid: invalidRows.length,
             },
             committedAt: new Date(),
           })
           .where(eq(importBatches.id, batch.id));
         return {
           batchId: batch.id,
-          status: imported > 0 ? 'committed' : 'failed',
+          status: 'committed',
           imported,
-          duplicates,
-          invalid: invalidRows.length,
         };
       });
 

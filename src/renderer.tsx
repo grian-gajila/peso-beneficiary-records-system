@@ -93,6 +93,7 @@ type RecordDetails = RecordSummary & {
   region: string | null;
   province: string | null;
   district: string | null;
+  raw: Record<string, unknown>;
 };
 
 type DashboardSummary = {
@@ -137,26 +138,18 @@ type ImportPreview = {
   fileName: string;
   sheetName: string;
   rowCount: number;
-  validCount: number;
-  invalidCount: number;
-  duplicateCount: number;
   rows: Array<{
     sourceRowNumber: number;
     name: string;
     birthdate: string | null;
     barangay: string | null;
-    status: 'valid' | 'invalid' | 'duplicate';
-    message: string | null;
   }>;
   hasMore: boolean;
 };
 
 type ImportResult = {
   batchId: string;
-  status: string;
   imported: number;
-  duplicates: number;
-  invalid: number;
 };
 
 type Page =
@@ -343,15 +336,17 @@ function App() {
 
   if (authView === 'login') {
     return (
-      <AuthShell>
-        <div className="auth-icon">
-          <ShieldCheck size={22} />
+      <AuthShell variant="login">
+        <div className="login-heading">
+          <p className="login-access-label">
+            <ShieldCheck size={14} />
+            Authorized access
+          </p>
+          <h1>Sign in to your account</h1>
+          <p className="auth-description">
+            Access local beneficiary records using your PESO account.
+          </p>
         </div>
-        <p className="eyebrow">PESO Beneficiary Records</p>
-        <h1>Welcome back</h1>
-        <p className="auth-description">
-          Sign in to search local beneficiary records.
-        </p>
         <LoginForm onSubmit={signIn} />
         {needsAdminSeed && (
           <div className="setup-instructions">
@@ -535,14 +530,35 @@ function App() {
   );
 }
 
-function AuthShell({ children }: { children: React.ReactNode }) {
+function AuthShell({
+  children,
+  variant = 'default',
+}: {
+  children: React.ReactNode;
+  variant?: 'default' | 'login';
+}) {
+  const isLogin = variant === 'login';
   return (
-    <main className="auth-shell">
-      <section className="auth-card">
-        <img className="auth-logo" src={logo} alt="PESO logo" />
+    <main className={`auth-shell${isLogin ? ' login-shell' : ''}`}>
+      <section className={`auth-card${isLogin ? ' login-card' : ''}`}>
+        {isLogin ? (
+          <div className="login-brand">
+            <img className="auth-logo" src={logo} alt="PESO logo" />
+            <div className="login-brand-copy">
+              <span>Public Employment Service Office</span>
+              <strong>Beneficiary Records System</strong>
+            </div>
+          </div>
+        ) : (
+          <img className="auth-logo" src={logo} alt="PESO logo" />
+        )}
         {children}
       </section>
-      <p className="auth-footer">PESO Beneficiary Records · Local database</p>
+      <p className="auth-footer">
+        {isLogin
+          ? 'Local database · Authorized personnel only'
+          : 'PESO Beneficiary Records · Local database'}
+      </p>
     </main>
   );
 }
@@ -850,6 +866,10 @@ function SearchPage({
   onError: (message: string) => void;
 }) {
   const [query, setQuery] = useState('');
+  const [submittedSearch, setSubmittedSearch] = useState<{
+    query: string;
+    program: ProgramFilter;
+  } | null>({ query: '', program: initialProgram });
   const program = initialProgram;
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<RecordSummary[]>([]);
@@ -861,41 +881,57 @@ function SearchPage({
   const pageSize = 25;
 
   useEffect(() => {
+    if (!submittedSearch) {
+      setLoading(false);
+      return;
+    }
+
     let active = true;
-    const timer = setTimeout(() => {
-      setLoading(true);
-      void request<{
-        items: RecordSummary[];
-        total: number;
-        page: number;
-        pageSize: number;
-      }>('records:search', { query, program, page, pageSize })
-        .then((result) => {
-          if (!active) return;
-          onError('');
-          setRows(result.items);
-          setTotal(result.total);
-          setSelectedId((current) =>
-            current && result.items.some((record) => record.id === current)
-              ? current
-              : (result.items[0]?.id ?? ''),
-          );
-        })
-        .catch((reason: unknown) => {
-          if (active)
-            onError(
-              reason instanceof Error ? reason.message : 'Search failed.',
-            );
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    }, 200);
+    setLoading(true);
+    void request<{
+      items: RecordSummary[];
+      total: number;
+      page: number;
+      pageSize: number;
+    }>('records:search', {
+      query: submittedSearch.query,
+      program: submittedSearch.program,
+      page,
+      pageSize,
+    })
+      .then((result) => {
+        if (!active) return;
+        onError('');
+        setRows(result.items);
+        setTotal(result.total);
+        setSelectedId((current) =>
+          current && result.items.some((record) => record.id === current)
+            ? current
+            : (result.items[0]?.id ?? ''),
+        );
+      })
+      .catch((reason: unknown) => {
+        if (active)
+          onError(reason instanceof Error ? reason.message : 'Search failed.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
-      clearTimeout(timer);
     };
-  }, [query, program, page, onError]);
+  }, [submittedSearch, page, pageSize, onError]);
+
+  const submitSearch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    onError('');
+    setPage(1);
+    setRows([]);
+    setTotal(0);
+    setSelectedId('');
+    setDetails(null);
+    setSubmittedSearch({ query: query.trim(), program });
+  };
 
   useEffect(() => {
     if (!selectedId) {
@@ -997,16 +1033,13 @@ function SearchPage({
           </button>
         </div>
       </div>
-      <section className="surface-card search-card">
+      <form className="surface-card search-card" onSubmit={submitSearch}>
         <label className="search-field">
           <Search size={18} />
           <input
             autoComplete="off"
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) => setQuery(event.target.value)}
             placeholder="Search any recorded detail, including name or record ID"
             aria-label="Search records"
           />
@@ -1020,7 +1053,11 @@ function SearchPage({
             </button>
           )}
         </label>
-      </section>
+        <button className="primary-button" type="submit" disabled={loading}>
+          <Search size={16} />
+          Search
+        </button>
+      </form>
 
       <div className="results-layout">
         <section className="surface-card table-card">
@@ -1030,7 +1067,9 @@ function SearchPage({
               <p>
                 {loading
                   ? 'Searching database…'
-                  : `${total.toLocaleString('en-PH')} records found`}
+                  : submittedSearch
+                    ? `${total.toLocaleString('en-PH')} records found`
+                    : 'Enter a search term and click Search.'}
               </p>
             </div>
           </div>
@@ -1073,12 +1112,18 @@ function SearchPage({
             {!loading && rows.length === 0 && (
               <EmptyState
                 title={
-                  query ? 'No matching records' : 'No records in this database'
+                  !submittedSearch
+                    ? 'Ready to search'
+                    : submittedSearch.query
+                      ? 'No matching records'
+                      : 'No records in this database'
                 }
                 description={
-                  query
-                    ? 'Try another name or recorded detail.'
-                    : 'Import data to make records searchable.'
+                  !submittedSearch
+                    ? 'Enter a name or other detail above, then press Search.'
+                    : submittedSearch.query
+                      ? 'Try another name or recorded detail.'
+                      : 'Import data to make records searchable.'
                 }
               />
             )}
@@ -1091,7 +1136,7 @@ function SearchPage({
               <button
                 type="button"
                 aria-label="Previous page"
-                disabled={page <= 1}
+                disabled={!submittedSearch || page <= 1}
                 onClick={() => setPage((value) => Math.max(1, value - 1))}
               >
                 <ChevronLeft size={16} />
@@ -1102,7 +1147,7 @@ function SearchPage({
               <button
                 type="button"
                 aria-label="Next page"
-                disabled={page >= pageCount}
+                disabled={!submittedSearch || page >= pageCount}
                 onClick={() =>
                   setPage((value) => Math.min(pageCount, value + 1))
                 }
@@ -1119,8 +1164,8 @@ function SearchPage({
           currentPage={page}
           pageCount={pageCount}
           pageSize={pageSize}
-          program={program}
-          query={query}
+          program={submittedSearch?.program ?? program}
+          query={submittedSearch?.query ?? ''}
           total={total}
           onClose={() => setPrintDialogOpen(false)}
         />
@@ -1449,6 +1494,22 @@ function RecordDetailsPanel({ record }: { record: RecordDetails | null }) {
         <Detail label="Region" value={record.region} />
         <Detail label="District" value={record.district} />
       </div>
+      <details className="detail-section source-row-details">
+        <summary>Original spreadsheet details</summary>
+        {Object.entries(record.raw).map(([label, value]) => (
+          <Detail
+            key={label}
+            label={label}
+            value={
+              value === null || value === undefined
+                ? null
+                : typeof value === 'string'
+                  ? value
+                  : JSON.stringify(value)
+            }
+          />
+        ))}
+      </details>
     </aside>
   );
 }
@@ -1476,7 +1537,6 @@ function ImportWizard() {
   > | null>(null);
   const [sheetName, setSheetName] = useState('');
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [mode, setMode] = useState<'atomic' | 'partial'>('atomic');
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1576,7 +1636,6 @@ function ImportWizard() {
     try {
       const imported = await request<ImportResult>('import:commit', {
         batchId: preview.batchId,
-        mode,
       });
       setResult(imported);
       setSelection(null);
@@ -1601,11 +1660,7 @@ function ImportWizard() {
     setError('');
   };
 
-  const canImport =
-    !!preview &&
-    preview.validCount > 0 &&
-    (mode === 'partial' ||
-      (preview.invalidCount === 0 && preview.duplicateCount === 0));
+  const canImport = !!preview && preview.rowCount > 0;
 
   return (
     <div className="page-stack">
@@ -1614,25 +1669,19 @@ function ImportWizard() {
           <p className="eyebrow">ADMINISTRATOR TOOL</p>
           <h2>Import spreadsheet records</h2>
           <p>
-            Choose the matching template, review the rows, then confirm how to
-            handle invalid or duplicate records.
+            Review the worksheet, then import every non-empty row. Original
+            spreadsheet details are retained even when a value cannot be mapped
+            to a standard field.
           </p>
         </div>
       </div>
       {error && <ErrorNotice message={error} onDismiss={() => setError('')} />}
       {result && (
-        <div className={`import-result ${result.status}`}>
+        <div className="import-result">
           <CheckCircle2 size={19} />
           <div>
-            <strong>
-              {result.status === 'committed'
-                ? 'Import finished'
-                : 'No records were imported'}
-            </strong>
-            <span>
-              {result.imported} imported · {result.duplicates} duplicates ·{' '}
-              {result.invalid} invalid
-            </span>
+            <strong>Import finished</strong>
+            <span>{result.imported} rows imported</span>
           </div>
         </div>
       )}
@@ -1725,7 +1774,7 @@ function ImportWizard() {
             <div className="import-step">2</div>
             <div>
               <h3>Choose worksheet and preview</h3>
-              <p>Review summary counts before importing any records.</p>
+              <p>Preview the worksheet before importing every non-empty row.</p>
             </div>
           </div>
           <div className="import-controls">
@@ -1766,50 +1815,17 @@ function ImportWizard() {
             <div>
               <h3>Review and import</h3>
               <p>
-                Preview includes names and general status only; ID and payment
-                account values are never shown.
+                Rows with missing or unrecognized values are still imported.
+                Their original spreadsheet values remain available in record
+                details.
               </p>
             </div>
           </div>
           <div className="import-summary">
             <div>
               <strong>{preview.rowCount}</strong>
-              <span>Total rows</span>
+              <span>Rows to import</span>
             </div>
-            <div>
-              <strong>{preview.validCount}</strong>
-              <span>Ready</span>
-            </div>
-            <div>
-              <strong>{preview.duplicateCount}</strong>
-              <span>Duplicates</span>
-            </div>
-            <div>
-              <strong>{preview.invalidCount}</strong>
-              <span>Invalid</span>
-            </div>
-          </div>
-          <div className="import-mode">
-            <label>
-              Import mode
-              <select
-                value={mode}
-                disabled={busy}
-                onChange={(event) =>
-                  setMode(
-                    event.target.value === 'partial' ? 'partial' : 'atomic',
-                  )
-                }
-              >
-                <option value="atomic">All-or-nothing</option>
-                <option value="partial">Import valid rows only</option>
-              </select>
-            </label>
-            <p>
-              {mode === 'atomic'
-                ? 'All-or-nothing requires every row to be valid and unique. Nothing will be imported otherwise.'
-                : 'Valid rows will be imported. Invalid and duplicate rows will be excluded and recorded in import history.'}
-            </p>
           </div>
           <div className="table-wrap import-preview-table">
             <table>
@@ -1819,21 +1835,17 @@ function ImportWizard() {
                   <th>Name</th>
                   <th>Birthdate</th>
                   <th>Barangay</th>
-                  <th>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {preview.rows.map((row) => (
                   <tr key={row.sourceRowNumber}>
                     <td>{row.sourceRowNumber}</td>
-                    <td>{row.name}</td>
+                    <td>
+                      {row.name || `Unidentified row ${row.sourceRowNumber}`}
+                    </td>
                     <td>{formatDate(row.birthdate)}</td>
                     <td>{row.barangay || '—'}</td>
-                    <td>
-                      <span className={`batch-status ${row.status}`}>
-                        {readableLabel(row.status)}
-                      </span>
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1845,14 +1857,6 @@ function ImportWizard() {
               </p>
             )}
           </div>
-          {mode === 'atomic' &&
-            (preview.invalidCount > 0 || preview.duplicateCount > 0) && (
-              <p className="import-warning">
-                <AlertCircle size={16} />
-                Switch to “Import valid rows only” to import the{' '}
-                {preview.validCount} eligible rows.
-              </p>
-            )}
           <div className="import-actions">
             <button
               className="primary-button"
@@ -1860,7 +1864,7 @@ function ImportWizard() {
               disabled={busy || !canImport}
               onClick={() => void commitImport()}
             >
-              {busy ? 'Importing…' : `Import ${preview.validCount} records`}
+              {busy ? 'Importing…' : `Import ${preview.rowCount} rows`}
             </button>
           </div>
         </section>

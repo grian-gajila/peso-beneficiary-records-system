@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
-   check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uuid, varchar
+   check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uuid, varchar
 } from 'drizzle-orm/pg-core'
 import { importBatches } from './import'
 
@@ -15,7 +15,7 @@ export const beneficiaryRecords = pgTable(
     program: varchar({ length: 8 }).notNull(), // AICS | TUPAD
     importBatchId: uuid().notNull().references(() => importBatches.id),
     sourceRowNumber: integer().notNull(),
-    // sha256 of program + normalized key fields; stops re-importing the same row.
+    // sha256 of program + normalized key fields, retained as a similarity key.
     rowFingerprint: varchar({ length: 64 }).notNull(),
 
     recordDate: date(), // AICS "Date"; may be null for TUPAD
@@ -48,7 +48,6 @@ export const beneficiaryRecords = pgTable(
   (t) => [
     check('records_program_chk', sql`${t.program} IN ('AICS','TUPAD')`),
     check('records_sex_chk', sql`${t.sex} IS NULL OR ${t.sex} IN ('male','female')`),
-    unique('records_fingerprint_uq').on(t.program, t.rowFingerprint),
     index('records_name_idx').on(t.lastNameNorm, t.firstNameNorm),
     index('records_fullname_idx').on(t.fullNameNorm),
     index('records_birthdate_idx').on(t.birthdate),

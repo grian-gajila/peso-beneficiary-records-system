@@ -11,7 +11,7 @@ export const importBatches = pgTable(
     fileSha256: varchar({ length: 64 }),
     sheetName: varchar({ length: 200 }),
     mapping: jsonb(), // { sourceHeader: targetField }
-    mode: varchar({ length: 8 }).notNull().default('atomic'), // atomic | partial
+    mode: varchar({ length: 8 }).notNull().default('all'), // all rows are imported
     status: varchar({ length: 16 }).notNull().default('staged'), // staged | committed | failed
     totals: jsonb(), // { total, imported, duplicates, invalid }
     importedBy: uuid().references(() => users.id),
