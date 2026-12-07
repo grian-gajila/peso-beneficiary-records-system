@@ -1,8 +1,33 @@
 import { app, dialog } from 'electron';
-import started from 'electron-squirrel-startup';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { isPackagedApp } from './main/runtime';
+
+function handleSquirrelEvent(): boolean {
+  if (process.platform !== 'win32') return false;
+
+  const event = process.argv[1];
+  const target = basename(process.execPath);
+  let args: string[] | undefined;
+
+  if (event === '--squirrel-install' || event === '--squirrel-updated') {
+    args = [`--createShortcut=${target}`];
+  } else if (event === '--squirrel-uninstall') {
+    args = [`--removeShortcut=${target}`];
+  } else if (event === '--squirrel-obsolete') {
+    app.quit();
+    return true;
+  }
+
+  if (!args) return false;
+
+  const updateExe = resolve(dirname(process.execPath), '..', 'Update.exe');
+  spawn(updateExe, args, { detached: true }).on('close', () => app.quit());
+  return true;
+}
+
+const started = handleSquirrelEvent();
 
 console.info(
   `[app:startup] packaged=${isPackagedApp} squirrelEvent=${started}`,

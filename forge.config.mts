@@ -15,6 +15,18 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     icon: 'icon.ico',
+    prune: true,
+    // Keep Vite output and production modules, but not pnpm's private store.
+    ignore: (file) => {
+      if (!file) return false;
+      const normalizedFile = file.replaceAll('\\', '/');
+      return !(
+        normalizedFile === '/package.json' ||
+        normalizedFile.startsWith('/.vite') ||
+        (normalizedFile.startsWith('/node_modules') &&
+          !normalizedFile.startsWith('/node_modules/.pnpm'))
+      );
+    },
     extraResource: [
       '.build/postgresql-runtime',
       'src/main/database/migrations',
