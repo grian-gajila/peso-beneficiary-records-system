@@ -1,5 +1,6 @@
 appId: com.peso.beneficiary-records
 productName: PESO Beneficiary Records System
+executableName: peso-beneficiary-records-system
 directories:
   output: out/installer
 artifactName: ${productName}-${version}-Setup.${ext}
