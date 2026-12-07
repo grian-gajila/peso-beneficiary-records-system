@@ -5,8 +5,10 @@ import { z } from 'zod';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   CircleHelp,
   Database,
   Download,
@@ -16,12 +18,14 @@ import {
   FileSpreadsheet,
   LayoutDashboard,
   LogOut,
+  Pencil,
   Printer,
   RefreshCw,
   Search,
   Settings,
   ShieldCheck,
   Upload,
+  Trash2,
   UserCog,
   UsersRound,
   X,
@@ -87,10 +91,17 @@ type RecordSummary = {
   birthdate: string | null;
   cityMunicipality: string | null;
   barangay: string | null;
+  address: string | null;
   contactNumber: string | null;
   streetPurok: string | null;
   recordDate: string | null;
   createdAt: string | Date;
+  createdBy: string | null;
+  updatedAt: string | Date;
+  updatedBy: string | null;
+  status: string;
+  batchNumber: string | null;
+  programDetails: Record<string, string | null>;
 };
 
 type RecordDetails = RecordSummary & {
@@ -106,6 +117,9 @@ type DashboardSummary = {
   totalRecords: number;
   aicsRecords: number;
   tupadRecords: number;
+  recruitmentActivityRecords: number;
+  livelihoodRecords: number;
+  educationalAssistanceRecords: number;
   importBatches: number;
   recentImports: Array<{
     id: string;
@@ -113,6 +127,7 @@ type DashboardSummary = {
     fileName: string | null;
     status: string;
     createdAt: string | Date;
+    batchNumber: string | null;
   }>;
 };
 
@@ -121,11 +136,31 @@ type ImportBatch = {
   program: string;
   sourceType: string;
   fileName: string | null;
+  batchNumber: string | null;
   status: string;
   totals: unknown;
   createdAt: string | Date;
   committedAt: string | Date | null;
   importedBy: string | null;
+};
+
+type AuditLog = {
+  id: string;
+  actor: string | null;
+  actorUsername: string | null;
+  action: string;
+  entityType: string | null;
+  entityId: string | null;
+  result: string;
+  details: Record<string, unknown> | null;
+  occurredAt: string | Date;
+};
+
+type AuditLogPageData = {
+  items: AuditLog[];
+  total: number;
+  page: number;
+  pageSize: number;
 };
 
 type WorkbookSelection =
@@ -156,15 +191,28 @@ type ImportPreview = {
 type ImportResult = {
   batchId: string;
   imported: number;
+  batchNumber?: string | null;
 };
+
+const PROGRAM_OPTIONS: Program[] = [
+  'AICS',
+  'TUPAD',
+  'RECRUITMENT_ACTIVITY',
+  'LIVELIHOOD',
+  'EDUCATIONAL_ASSISTANCE',
+];
 
 type Page =
   | 'dashboard'
   | 'search'
   | 'aics'
   | 'tupad'
+  | 'recruitment'
+  | 'livelihood'
+  | 'education'
   | 'import'
   | 'history'
+  | 'audit'
   | 'users'
   | 'settings'
   | 'help';
@@ -185,6 +233,17 @@ function formatDate(value: string | Date | null | undefined): string {
   return Number.isNaN(date.getTime())
     ? String(value)
     : new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium' }).format(date);
+}
+
+function formatDateTime(value: string | Date | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : new Intl.DateTimeFormat('en-PH', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date);
 }
 
 function readableLabel(value: string | null | undefined): string {
@@ -209,6 +268,7 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
+  const [programsExpanded, setProgramsExpanded] = useState(true);
   const [error, setError] = useState('');
 
   const checkConnection = useCallback(async () => {
@@ -419,20 +479,58 @@ function App() {
           >
             Search records
           </NavButton>
-          <NavButton
-            active={page === 'aics'}
-            icon={<UsersRound />}
-            onClick={() => navigate('aics')}
+          <button
+            aria-expanded={programsExpanded}
+            className={`nav-item program-nav-toggle${['aics', 'tupad', 'recruitment', 'livelihood', 'education'].includes(page) ? ' active' : ''}`}
+            onClick={() => setProgramsExpanded((expanded) => !expanded)}
+            type="button"
           >
-            AICS records
-          </NavButton>
-          <NavButton
-            active={page === 'tupad'}
-            icon={<UsersRound />}
-            onClick={() => navigate('tupad')}
-          >
-            TUPAD records
-          </NavButton>
+            <UsersRound />
+            <span>Programs</span>
+            <ChevronDown
+              className={programsExpanded ? '' : 'collapsed'}
+              size={14}
+            />
+          </button>
+          {programsExpanded && (
+            <div className="program-nav-list">
+              <NavButton
+                active={page === 'aics'}
+                icon={<span className="nav-dot" />}
+                onClick={() => navigate('aics')}
+              >
+                AICS
+              </NavButton>
+              <NavButton
+                active={page === 'tupad'}
+                icon={<span className="nav-dot" />}
+                onClick={() => navigate('tupad')}
+              >
+                TUPAD
+              </NavButton>
+              <NavButton
+                active={page === 'recruitment'}
+                icon={<span className="nav-dot" />}
+                onClick={() => navigate('recruitment')}
+              >
+                Recruitment Activity
+              </NavButton>
+              <NavButton
+                active={page === 'livelihood'}
+                icon={<span className="nav-dot" />}
+                onClick={() => navigate('livelihood')}
+              >
+                Livelihood
+              </NavButton>
+              <NavButton
+                active={page === 'education'}
+                icon={<span className="nav-dot" />}
+                onClick={() => navigate('education')}
+              >
+                Educational Assistance
+              </NavButton>
+            </div>
+          )}
           {user?.role === 'admin' && (
             <>
               <NavButton
@@ -448,6 +546,13 @@ function App() {
                 onClick={() => navigate('history')}
               >
                 Import history
+              </NavButton>
+              <NavButton
+                active={page === 'audit'}
+                icon={<ClipboardList />}
+                onClick={() => navigate('audit')}
+              >
+                Audit log
               </NavButton>
               <NavButton
                 active={page === 'users'}
@@ -521,11 +626,32 @@ function App() {
             <ErrorNotice message={error} onDismiss={() => setError('')} />
           )}
           {page === 'dashboard' && <DashboardPage navigate={navigate} />}
-          {(page === 'search' || page === 'aics' || page === 'tupad') && (
+          {(
+            [
+              'search',
+              'aics',
+              'tupad',
+              'recruitment',
+              'livelihood',
+              'education',
+            ] as Page[]
+          ).includes(page) && (
             <SearchPage
               key={page}
+              isAdmin={user?.role === 'admin'}
+              searchOnly={page === 'search'}
               initialProgram={
-                page === 'aics' ? 'AICS' : page === 'tupad' ? 'TUPAD' : 'ALL'
+                page === 'aics'
+                  ? 'AICS'
+                  : page === 'tupad'
+                    ? 'TUPAD'
+                    : page === 'recruitment'
+                      ? 'RECRUITMENT_ACTIVITY'
+                      : page === 'livelihood'
+                        ? 'LIVELIHOOD'
+                        : page === 'education'
+                          ? 'EDUCATIONAL_ASSISTANCE'
+                          : 'ALL'
               }
               onError={setError}
             />
@@ -534,6 +660,7 @@ function App() {
           {page === 'history' && user?.role === 'admin' && (
             <ImportHistoryPage onError={setError} />
           )}
+          {page === 'audit' && user?.role === 'admin' && <AuditLogPage />}
           {page === 'users' && user?.role === 'admin' && (
             <UserManagementPage
               currentUser={user}
@@ -814,8 +941,12 @@ function pageTitle(page: Page): string {
     search: 'Search records',
     aics: 'AICS records',
     tupad: 'TUPAD records',
+    recruitment: 'Recruitment Activity',
+    livelihood: 'Livelihood',
+    education: 'Educational Assistance',
     import: 'Import data',
     history: 'Import history',
+    audit: 'Audit log',
     users: 'Manage users',
     settings: 'Settings',
     help: 'Help & support',
@@ -887,7 +1018,25 @@ function DashboardPage({ navigate }: { navigate: (page: Page) => void }) {
           icon={<UsersRound />}
         />
         <StatCard
-          label="Import batches"
+          label="Recruitment Activity"
+          value={summary?.recruitmentActivityRecords}
+          loading={loading}
+          icon={<UsersRound />}
+        />
+        <StatCard
+          label="Livelihood records"
+          value={summary?.livelihoodRecords}
+          loading={loading}
+          icon={<UsersRound />}
+        />
+        <StatCard
+          label="Educational Assistance"
+          value={summary?.educationalAssistanceRecords}
+          loading={loading}
+          icon={<UsersRound />}
+        />
+        <StatCard
+          label="Numbered batches"
           value={summary?.importBatches}
           loading={loading}
           icon={<FileClock />}
@@ -925,7 +1074,10 @@ function DashboardPage({ navigate }: { navigate: (page: Page) => void }) {
                       {batch.fileName || `${batch.program} import`}
                     </strong>
                     <span>
-                      {batch.program} · {formatDate(batch.createdAt)}
+                      {programLabel(batch.program)}
+                      {batch.batchNumber ? ` · Batch ${batch.batchNumber}` : ''}
+                      {' · '}
+                      {formatDate(batch.createdAt)}
                     </span>
                   </div>
                   <span
@@ -979,19 +1131,113 @@ function StatCard({
   );
 }
 
+function programLabel(program: string): string {
+  return (
+    {
+      AICS: 'AICS',
+      TUPAD: 'TUPAD',
+      RECRUITMENT_ACTIVITY: 'Recruitment Activity',
+      LIVELIHOOD: 'Livelihood',
+      EDUCATIONAL_ASSISTANCE: 'Educational Assistance',
+    }[program] ?? program
+  );
+}
+
+function usesBatchNumbers(program: string): boolean {
+  return program === 'AICS' || program === 'TUPAD';
+}
+
+function usesGovernmentProgramPreview(program: string): boolean {
+  return (
+    program === 'RECRUITMENT_ACTIVITY' ||
+    program === 'LIVELIHOOD' ||
+    program === 'EDUCATIONAL_ASSISTANCE'
+  );
+}
+
+function programDetailFields(program: string): Array<[string, string]> {
+  if (program === 'RECRUITMENT_ACTIVITY') {
+    return [
+      ['Type of requirement', 'Type of requirement'],
+      ['Agency', 'Agency'],
+      ['Job applied', 'Job applied'],
+    ];
+  }
+  if (program === 'LIVELIHOOD') {
+    return [
+      ['Type of livelihood', 'Type of livelihood'],
+      ['Grant amount', 'Grant amount'],
+    ];
+  }
+  if (program === 'EDUCATIONAL_ASSISTANCE') {
+    return [
+      ['Year level', 'Year level'],
+      ['Course', 'Course'],
+    ];
+  }
+  return [];
+}
+
+function programExportFields(program: string): string[] {
+  const details = {
+    RECRUITMENT_ACTIVITY: [
+      'Type of requirement',
+      'Agency',
+      'Job applied',
+      'Other details',
+    ],
+    LIVELIHOOD: ['Type of livelihood', 'Grant amount', 'Other details'],
+    EDUCATIONAL_ASSISTANCE: ['Year level', 'Course', 'Other details'],
+  }[program];
+  if (details) return details;
+  if (program === 'ALL') {
+    return [
+      'Type of requirement',
+      'Agency',
+      'Job applied',
+      'Type of livelihood',
+      'Grant amount',
+      'Year level',
+      'Course',
+      'Other details',
+    ];
+  }
+  return [];
+}
+
+function programDetailsSummary(record: RecordSummary): string {
+  return Object.entries(record.programDetails)
+    .filter(([label, value]) => value && label !== 'Other details')
+    .map(([label, value]) => `${label}: ${value}`)
+    .join(' · ');
+}
+
 function SearchPage({
   initialProgram,
   onError,
+  isAdmin,
+  searchOnly,
 }: {
   initialProgram: ProgramFilter;
   onError: (message: string) => void;
+  isAdmin: boolean;
+  searchOnly: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [submittedSearch, setSubmittedSearch] = useState<{
     query: string;
     program: ProgramFilter;
-  } | null>({ query: '', program: initialProgram });
+    fromDate?: string;
+    toDate?: string;
+    batchNumber?: string;
+  } | null>(searchOnly ? null : { query: '', program: initialProgram });
   const program = initialProgram;
+  const hasBatches = usesBatchNumbers(program);
+  const [dateRange, setDateRange] = useState('all');
+  const [batchNumber, setBatchNumber] = useState('');
+  const [availableBatches, setAvailableBatches] = useState<
+    Array<{ batchNumber: string | null }>
+  >([]);
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<RecordSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -999,7 +1245,40 @@ function SearchPage({
   const [details, setDetails] = useState<RecordDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
+  const [formRecord, setFormRecord] = useState<RecordDetails | null | 'new'>(
+    null,
+  );
+  const [saving, setSaving] = useState(false);
+  const [deleteRecordTarget, setDeleteRecordTarget] =
+    useState<RecordDetails | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const pageSize = 25;
+
+  useEffect(() => {
+    if (!hasBatches) {
+      setAvailableBatches([]);
+      return;
+    }
+    let active = true;
+    void request<Array<{ batchNumber: string | null }>>('records:batches', {
+      program,
+    })
+      .then((result) => {
+        if (active) setAvailableBatches(result);
+      })
+      .catch((reason: unknown) => {
+        if (active)
+          onError(
+            reason instanceof Error
+              ? reason.message
+              : 'Unable to load batches.',
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [program, hasBatches, onError]);
 
   useEffect(() => {
     if (!submittedSearch) {
@@ -1017,6 +1296,8 @@ function SearchPage({
     }>('records:search', {
       query: submittedSearch.query,
       program: submittedSearch.program,
+      fromDate: submittedSearch.fromDate,
+      batchNumber: submittedSearch.batchNumber,
       page,
       pageSize,
     })
@@ -1046,12 +1327,40 @@ function SearchPage({
   const submitSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     onError('');
+    if (searchOnly && !query.trim()) {
+      setSubmittedSearch(null);
+      setRows([]);
+      setTotal(0);
+      setSelectedId('');
+      setDetails(null);
+      return;
+    }
+    const days = Number(dateRange);
+    const today = new Date();
+    const toDate =
+      days > 0
+        ? `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+        : undefined;
+    const fromDate =
+      days > 0
+        ? (() => {
+            const date = new Date(today);
+            date.setDate(date.getDate() - days + 1);
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+          })()
+        : undefined;
     setPage(1);
     setRows([]);
     setTotal(0);
     setSelectedId('');
     setDetails(null);
-    setSubmittedSearch({ query: query.trim(), program });
+    setSubmittedSearch({
+      query: query.trim(),
+      program,
+      fromDate,
+      toDate,
+      batchNumber: hasBatches ? batchNumber || undefined : undefined,
+    });
   };
 
   useEffect(() => {
@@ -1077,28 +1386,113 @@ function SearchPage({
     };
   }, [selectedId, onError]);
 
-  const exportPage = () => {
+  const refreshRecords = () => {
+    setSubmittedSearch((current) => (current ? { ...current } : current));
+  };
+
+  const saveRecord = async (input: {
+    id?: string;
+    program: Program;
+    fullName: string;
+    address: string;
+    recordDate: string;
+    status: string;
+    details: Record<string, string>;
+  }) => {
+    setSaving(true);
+    onError('');
+    try {
+      if (input.id) await request('records:update', input);
+      else await request('records:create', input);
+      setFormRecord(null);
+      setBatchNumber('');
+      setDateRange('all');
+      setQuery('');
+      setSubmittedSearch({ query: '', program });
+      setPage(1);
+    } catch (reason) {
+      onError(
+        reason instanceof Error ? reason.message : 'Unable to save record.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteRecord = async () => {
+    if (!deleteRecordTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await request('records:delete', { id: deleteRecordTarget.id });
+      setDeleteRecordTarget(null);
+      setSelectedId('');
+      setDetails(null);
+      refreshRecords();
+    } catch (reason) {
+      setDeleteError(
+        reason instanceof Error ? reason.message : 'Unable to delete record.',
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const exportPage = async () => {
     if (!rows.length) return;
+    try {
+      await request('audit:report', {
+        action: 'export',
+        program,
+        recordCount: rows.length,
+      });
+    } catch (reason) {
+      onError(
+        reason instanceof Error
+          ? `Export was not started because its audit entry could not be saved: ${reason.message}`
+          : 'Export was not started because its audit entry could not be saved.',
+      );
+      return;
+    }
+    onError('');
     const escape = (value: string) => {
       const safeValue = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value;
       return `"${safeValue.replaceAll('"', '""')}"`;
     };
+    const detailFields = programExportFields(program);
+    const showBatch = program === 'ALL' || hasBatches;
+    const showStatus = program === 'ALL' || !usesBatchNumbers(program);
+    const showLocality = program === 'ALL' || hasBatches;
     const data = [
       [
         'Name',
         'Program',
+        'Address',
         'Birth date',
-        'Municipality',
-        'Barangay',
+        ...(showLocality ? ['Municipality', 'Barangay'] : []),
         'Record date',
+        ...(showStatus ? ['Status'] : []),
+        ...(showBatch ? ['Batch'] : []),
+        ...detailFields,
       ],
       ...rows.map((record) => [
         record.name,
-        record.program,
+        programLabel(record.program),
+        record.address ?? record.streetPurok ?? '',
         record.birthdate ?? '',
-        record.cityMunicipality ?? '',
-        record.barangay ?? '',
+        ...(showLocality
+          ? [record.cityMunicipality ?? '', record.barangay ?? '']
+          : []),
         record.recordDate ?? '',
+        ...(showStatus
+          ? [
+              usesBatchNumbers(record.program)
+                ? ''
+                : readableLabel(record.status),
+            ]
+          : []),
+        ...(showBatch ? [record.batchNumber ?? ''] : []),
+        ...detailFields.map((field) => record.programDetails[field] ?? ''),
       ]),
     ]
       .map((row) => row.map(escape).join(','))
@@ -1108,7 +1502,7 @@ function SearchPage({
       new Blob([data], { type: 'text/csv;charset=utf-8' }),
     );
     link.href = url;
-    link.download = `peso-records-page-${page}.csv`;
+    link.download = `${program.toLowerCase()}-records-page-${page}.csv`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -1116,6 +1510,13 @@ function SearchPage({
   const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const end = Math.min(page * pageSize, total);
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const sortedBatches = [...availableBatches].sort((a, b) => {
+    const first = Number(a.batchNumber);
+    const second = Number(b.batchNumber);
+    if (Number.isFinite(first) && Number.isFinite(second))
+      return first - second;
+    return (a.batchNumber ?? '').localeCompare(b.batchNumber ?? '');
+  });
 
   return (
     <div className="page-stack">
@@ -1125,12 +1526,12 @@ function SearchPage({
           <h2>
             {program === 'ALL'
               ? 'Search all records'
-              : `Search ${program} records`}
+              : `${programLabel(program)} records`}
           </h2>
           <p>
             {program === 'ALL'
-              ? 'Results from AICS and TUPAD appear together. '
-              : `Showing ${program} records. `}
+              ? 'Search across all programs to check a beneficiary’s participation history. '
+              : `Showing ${programLabel(program)} records. `}
             Search by name, contact, location, occupation, record ID, or other
             imported details.
           </p>
@@ -1147,7 +1548,7 @@ function SearchPage({
           <button
             className="secondary-button"
             type="button"
-            onClick={exportPage}
+            onClick={() => void exportPage()}
             disabled={!rows.length}
           >
             <Download size={16} /> Export current page
@@ -1176,8 +1577,52 @@ function SearchPage({
         </label>
         <button className="primary-button" type="submit" disabled={loading}>
           <Search size={16} />
-          Search
+          {searchOnly ? 'Search' : 'Apply filters'}
         </button>
+        {!searchOnly && (
+          <div className="records-filter-row">
+            <label>
+              Date range
+              <select
+                value={dateRange}
+                onChange={(event) => setDateRange(event.target.value)}
+              >
+                <option value="all">All dates</option>
+                <option value="1">Last 1 day</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+              </select>
+            </label>
+            {hasBatches && (
+              <label>
+                Import batch
+                <select
+                  value={batchNumber}
+                  onChange={(event) => setBatchNumber(event.target.value)}
+                >
+                  <option value="">All batches</option>
+                  {sortedBatches.map(({ batchNumber: number }) => (
+                    <option key={number} value={number ?? ''}>
+                      Batch {number}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {isAdmin &&
+              program !== 'ALL' &&
+              program !== 'AICS' &&
+              program !== 'TUPAD' && (
+                <button
+                  className="primary-button add-record-button"
+                  onClick={() => setFormRecord('new')}
+                  type="button"
+                >
+                  Add record
+                </button>
+              )}
+          </div>
+        )}
       </form>
 
       <div className="results-layout">
@@ -1200,7 +1645,16 @@ function SearchPage({
                 <tr>
                   <th>Beneficiary</th>
                   <th>Program</th>
-                  <th>Barangay</th>
+                  {(program === 'ALL' || hasBatches) && <th>Batch</th>}
+                  {(program === 'ALL' || !hasBatches) && <th>Status</th>}
+                  {program !== 'ALL' &&
+                    program !== 'AICS' &&
+                    program !== 'TUPAD' && <th>Program details</th>}
+                  {program === 'ALL' || hasBatches ? (
+                    <th>Barangay</th>
+                  ) : (
+                    <th>Address</th>
+                  )}
                   <th>Record date</th>
                 </tr>
               </thead>
@@ -1221,10 +1675,39 @@ function SearchPage({
                       <span
                         className={`program-tag ${record.program.toLowerCase()}`}
                       >
-                        {record.program}
+                        {programLabel(record.program)}
                       </span>
                     </td>
-                    <td>{record.barangay || '—'}</td>
+                    {(program === 'ALL' || hasBatches) && (
+                      <td>
+                        {record.batchNumber
+                          ? `Batch ${record.batchNumber}`
+                          : '—'}
+                      </td>
+                    )}
+                    {(program === 'ALL' || !hasBatches) && (
+                      <td>
+                        {usesBatchNumbers(record.program) ? (
+                          '—'
+                        ) : (
+                          <span className={`record-status ${record.status}`}>
+                            {readableLabel(record.status)}
+                          </span>
+                        )}
+                      </td>
+                    )}
+                    {program !== 'ALL' &&
+                      program !== 'AICS' &&
+                      program !== 'TUPAD' && (
+                        <td>{programDetailsSummary(record) || '—'}</td>
+                      )}
+                    {program === 'ALL' || hasBatches ? (
+                      <td>{record.barangay || '—'}</td>
+                    ) : (
+                      <td className="records-address-cell">
+                        {record.address || record.streetPurok || '—'}
+                      </td>
+                    )}
                     <td>{formatDate(record.recordDate)}</td>
                   </tr>
                 ))}
@@ -1237,14 +1720,18 @@ function SearchPage({
                     ? 'Ready to search'
                     : submittedSearch.query
                       ? 'No matching records'
-                      : 'No records in this database'
+                      : searchOnly
+                        ? 'Enter a search term to find records'
+                        : 'No records in this database'
                 }
                 description={
                   !submittedSearch
                     ? 'Enter a name or other detail above, then press Search.'
                     : submittedSearch.query
                       ? 'Try another name or recorded detail.'
-                      : 'Import data to make records searchable.'
+                      : searchOnly
+                        ? 'Search by name or another detail to see matching program records.'
+                        : 'Import data or add a record to get started.'
                 }
               />
             )}
@@ -1278,7 +1765,16 @@ function SearchPage({
             </div>
           </div>
         </section>
-        <RecordDetailsPanel record={details} />
+        <RecordDetailsPanel
+          isAdmin={isAdmin}
+          onDelete={() => {
+            if (!details) return;
+            setDeleteError('');
+            setDeleteRecordTarget(details);
+          }}
+          onEdit={() => details && setFormRecord(details)}
+          record={details}
+        />
       </div>
       {printDialogOpen && (
         <PrintRecordsDialog
@@ -1287,8 +1783,34 @@ function SearchPage({
           pageSize={pageSize}
           program={submittedSearch?.program ?? program}
           query={submittedSearch?.query ?? ''}
+          fromDate={submittedSearch?.fromDate}
+          toDate={submittedSearch?.toDate}
+          batchNumber={submittedSearch?.batchNumber}
           total={total}
           onClose={() => setPrintDialogOpen(false)}
+        />
+      )}
+      {formRecord && program !== 'ALL' && (
+        <RecordFormDialog
+          busy={saving}
+          initialRecord={formRecord === 'new' ? null : formRecord}
+          program={program}
+          onClose={() => setFormRecord(null)}
+          onSave={saveRecord}
+        />
+      )}
+      {deleteRecordTarget && (
+        <DeleteRecordDialog
+          busy={deleting}
+          error={deleteError}
+          onCancel={() => {
+            if (deleting) return;
+            setDeleteRecordTarget(null);
+            setDeleteError('');
+          }}
+          onConfirm={() => void deleteRecord()}
+          programName={programLabel(deleteRecordTarget.program)}
+          recordName={deleteRecordTarget.name}
         />
       )}
     </div>
@@ -1301,6 +1823,9 @@ function PrintRecordsDialog({
   pageSize,
   program,
   query,
+  fromDate,
+  toDate,
+  batchNumber,
   total,
   onClose,
 }: {
@@ -1309,6 +1834,9 @@ function PrintRecordsDialog({
   pageSize: number;
   program: ProgramFilter;
   query: string;
+  fromDate?: string;
+  toDate?: string;
+  batchNumber?: string;
   total: number;
   onClose: () => void;
 }) {
@@ -1319,6 +1847,7 @@ function PrintRecordsDialog({
     items: RecordSummary[];
   }> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [error, setError] = useState('');
   const pageRangeSchema = z
     .object({
@@ -1329,6 +1858,10 @@ function PrintRecordsDialog({
       message: 'End page must be the same as or greater than start page.',
       path: ['toPage'],
     });
+  const detailFields = programExportFields(program);
+  const showBatch = program === 'ALL' || usesBatchNumbers(program);
+  const showStatus = program === 'ALL' || !usesBatchNumbers(program);
+  const showLocality = program === 'ALL' || usesBatchNumbers(program);
 
   const createPreview = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1356,6 +1889,9 @@ function PrintRecordsDialog({
         }>('records:search', {
           query,
           program,
+          fromDate,
+          toDate,
+          batchNumber,
           page: requestedPage,
           pageSize,
         });
@@ -1370,6 +1906,31 @@ function PrintRecordsDialog({
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const printReport = async () => {
+    if (!previewPages) return;
+    setPrinting(true);
+    setError('');
+    try {
+      await request('audit:report', {
+        action: 'print',
+        program,
+        recordCount: previewPages.reduce(
+          (totalRows, page) => totalRows + page.items.length,
+          0,
+        ),
+      });
+      window.print();
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? `Printing was not started because its audit entry could not be saved: ${reason.message}`
+          : 'Printing was not started because its audit entry could not be saved.',
+      );
+    } finally {
+      setPrinting(false);
     }
   };
 
@@ -1414,13 +1975,19 @@ function PrintRecordsDialog({
                 </button>
                 <button
                   className="primary-button"
-                  onClick={() => window.print()}
+                  disabled={printing}
+                  onClick={() => void printReport()}
                   type="button"
                 >
-                  <Printer size={15} /> Print
+                  <Printer size={15} /> {printing ? 'Recording…' : 'Print'}
                 </button>
               </div>
             </div>
+            {error && (
+              <p className="print-range-error" role="alert">
+                {error}
+              </p>
+            )}
             <div className="print-preview-scroll">
               <div className="print-report">
                 {previewPages.map(({ page: reportPage, items }) => (
@@ -1432,8 +1999,8 @@ function PrintRecordsDialog({
                           <span>PESO Beneficiary Records</span>
                           <h1>
                             {program === 'ALL'
-                              ? 'AICS & TUPAD Records'
-                              : `${program} Records`}
+                              ? 'All Program Records'
+                              : `${programLabel(program)} Records`}
                           </h1>
                         </div>
                       </div>
@@ -1445,6 +2012,16 @@ function PrintRecordsDialog({
                       <span>
                         <strong>Search:</strong> {query.trim() || 'All records'}
                       </span>
+                      {batchNumber && (
+                        <span>
+                          <strong>Batch:</strong> {batchNumber}
+                        </span>
+                      )}
+                      {fromDate && toDate && (
+                        <span>
+                          <strong>Date range:</strong> {fromDate} to {toDate}
+                        </span>
+                      )}
                       <span>
                         <strong>Rows:</strong> {(reportPage - 1) * pageSize + 1}
                         –
@@ -1464,11 +2041,17 @@ function PrintRecordsDialog({
                           <th>No.</th>
                           <th>Beneficiary</th>
                           <th>Program</th>
+                          {showBatch && <th>Batch</th>}
+                          {showStatus && <th>Status</th>}
+                          <th>Address</th>
                           <th>Birth date</th>
                           <th>Contact</th>
-                          <th>Municipality / Barangay</th>
+                          {showLocality && <th>Municipality / Barangay</th>}
                           <th>Record ID</th>
                           <th>Record date</th>
+                          {detailFields.map((field) => (
+                            <th key={field}>{field}</th>
+                          ))}
                         </tr>
                       </thead>
                       <tbody>
@@ -1476,16 +2059,34 @@ function PrintRecordsDialog({
                           <tr key={record.id}>
                             <td>{(reportPage - 1) * pageSize + index + 1}</td>
                             <td>{record.name}</td>
-                            <td>{record.program}</td>
+                            <td>{programLabel(record.program)}</td>
+                            {showBatch && <td>{record.batchNumber ?? '—'}</td>}
+                            {showStatus && (
+                              <td>
+                                {usesBatchNumbers(record.program)
+                                  ? '—'
+                                  : readableLabel(record.status)}
+                              </td>
+                            )}
+                            <td>
+                              {record.address || record.streetPurok || '—'}
+                            </td>
                             <td>{formatDate(record.birthdate)}</td>
                             <td>{record.contactNumber || '—'}</td>
-                            <td>
-                              {[record.cityMunicipality, record.barangay]
-                                .filter(Boolean)
-                                .join(', ') || '—'}
-                            </td>
+                            {showLocality && (
+                              <td>
+                                {[record.cityMunicipality, record.barangay]
+                                  .filter(Boolean)
+                                  .join(', ') || '—'}
+                              </td>
+                            )}
                             <td>{record.id.slice(0, 8).toUpperCase()}</td>
                             <td>{formatDate(record.recordDate)}</td>
+                            {detailFields.map((field) => (
+                              <td key={field}>
+                                {record.programDetails[field] ?? '—'}
+                              </td>
+                            ))}
                           </tr>
                         ))}
                       </tbody>
@@ -1562,7 +2163,17 @@ function PrintRecordsDialog({
   );
 }
 
-function RecordDetailsPanel({ record }: { record: RecordDetails | null }) {
+function RecordDetailsPanel({
+  record,
+  isAdmin,
+  onEdit,
+  onDelete,
+}: {
+  record: RecordDetails | null;
+  isAdmin: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   if (!record) {
     return (
       <aside className="surface-card details-card details-empty">
@@ -1575,9 +2186,22 @@ function RecordDetailsPanel({ record }: { record: RecordDetails | null }) {
     );
   }
 
-  const address = [record.streetPurok, record.barangay, record.cityMunicipality]
-    .filter(Boolean)
-    .join(', ');
+  if (usesGovernmentProgramPreview(record.program)) {
+    return (
+      <GovernmentProgramDetailsPanel
+        isAdmin={isAdmin}
+        onDelete={onDelete}
+        onEdit={onEdit}
+        record={record}
+      />
+    );
+  }
+
+  const address =
+    (typeof record.raw.Address === 'string' && record.raw.Address) ||
+    [record.streetPurok, record.barangay, record.cityMunicipality]
+      .filter(Boolean)
+      .join(', ');
 
   return (
     <aside className="surface-card details-card">
@@ -1595,8 +2219,15 @@ function RecordDetailsPanel({ record }: { record: RecordDetails | null }) {
         </div>
       </div>
       <span className={`program-tag ${record.program.toLowerCase()}`}>
-        {record.program}
+        {programLabel(record.program)}
       </span>
+      <div className="detail-section">
+        <h4>Program tracking</h4>
+        <Detail
+          label="Import batch"
+          value={record.batchNumber ? `Batch ${record.batchNumber}` : null}
+        />
+      </div>
       <div className="detail-section">
         <h4>Record information</h4>
         <Detail label="Birth date" value={formatDate(record.birthdate)} />
@@ -1609,6 +2240,23 @@ function RecordDetailsPanel({ record }: { record: RecordDetails | null }) {
         <Detail label="Contact" value={record.contactNumber} />
       </div>
       <div className="detail-section">
+        <h4>Record audit</h4>
+        <Detail label="Recorded at" value={formatDateTime(record.createdAt)} />
+        <Detail
+          label="Recorded by"
+          value={record.createdBy ?? 'Not captured for existing record'}
+        />
+        {record.updatedBy && (
+          <>
+            <Detail
+              label="Last updated"
+              value={formatDateTime(record.updatedAt)}
+            />
+            <Detail label="Updated by" value={record.updatedBy} />
+          </>
+        )}
+      </div>
+      <div className="detail-section">
         <h4>Address</h4>
         <p className="address-value">{address || 'No address recorded'}</p>
         <Detail label="Province" value={record.province} />
@@ -1617,21 +2265,412 @@ function RecordDetailsPanel({ record }: { record: RecordDetails | null }) {
       </div>
       <details className="detail-section source-row-details">
         <summary>Original spreadsheet details</summary>
-        {Object.entries(record.raw).map(([label, value]) => (
-          <Detail
-            key={label}
-            label={label}
-            value={
-              value === null || value === undefined
-                ? null
-                : typeof value === 'string'
-                  ? value
-                  : JSON.stringify(value)
-            }
-          />
-        ))}
+        {Object.entries(record.raw)
+          .filter(
+            ([label]) =>
+              label.replace(/\s+\[\d+\]$/, '').toLowerCase() !== 'status',
+          )
+          .map(([label, value]) => (
+            <Detail
+              key={label}
+              label={label}
+              value={
+                value === null || value === undefined
+                  ? null
+                  : typeof value === 'string'
+                    ? value
+                    : JSON.stringify(value)
+              }
+            />
+          ))}
       </details>
     </aside>
+  );
+}
+
+function GovernmentProgramDetailsPanel({
+  record,
+  isAdmin,
+  onEdit,
+  onDelete,
+}: {
+  record: RecordDetails;
+  isAdmin: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const address =
+    record.address ||
+    (typeof record.raw.Address === 'string' ? record.raw.Address : '') ||
+    record.streetPurok;
+  const programDetails = programDetailFields(record.program)
+    .map(([key, label]) => ({
+      label,
+      value: record.programDetails[key] ?? record.raw[key],
+    }))
+    .filter(
+      (field): field is { label: string; value: string } =>
+        typeof field.value === 'string' && field.value.trim().length > 0,
+    );
+  const otherDetails =
+    record.programDetails['Other details'] ??
+    (typeof record.raw['Other details'] === 'string'
+      ? record.raw['Other details']
+      : null);
+  const knownFields = new Set([
+    'address',
+    'fullname',
+    'beneficiaryname',
+    'name',
+    'recorddate',
+    'date',
+    'sourcerownumber',
+    ...programDetailFields(record.program).map(([key]) =>
+      key.toLowerCase().replaceAll(' ', ''),
+    ),
+    'otherdetails',
+  ]);
+  const additionalDetails = Object.entries(record.raw)
+    .map(([sourceLabel, value]) => ({
+      label: sourceLabel.replace(/\s+\[\d+\]$/, ''),
+      value:
+        typeof value === 'string'
+          ? value
+          : typeof value === 'number'
+            ? String(value)
+            : '',
+    }))
+    .filter(({ label, value }) => {
+      const normalizedLabel = label.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return !knownFields.has(normalizedLabel) && value.trim().length > 0;
+    });
+
+  return (
+    <aside className="surface-card details-card government-record-panel">
+      <div className="government-record-hero">
+        <p className="eyebrow">BENEFICIARY RECORD</p>
+        <h3>{programLabel(record.program)}</h3>
+        <span className="government-record-id">
+          Record no. {record.id.slice(0, 8).toUpperCase()}
+        </span>
+        <span className={`record-status ${record.status}`}>
+          {readableLabel(record.status)}
+        </span>
+      </div>
+      <section className="government-detail-section">
+        <h4>Beneficiary information</h4>
+        <Detail label="Full name" value={record.name} />
+        <Detail label="Address" value={address} />
+      </section>
+      {additionalDetails.length > 0 && (
+        <section className="government-detail-section">
+          <h4>Other recorded information</h4>
+          {additionalDetails.map((field) => (
+            <Detail key={field.label} label={field.label} value={field.value} />
+          ))}
+        </section>
+      )}
+      <section className="government-detail-section">
+        <h4>{programLabel(record.program)} details</h4>
+        {programDetails.length ? (
+          programDetails.map((field) => (
+            <Detail key={field.label} label={field.label} value={field.value} />
+          ))
+        ) : (
+          <p className="government-empty-detail">
+            No additional program details recorded.
+          </p>
+        )}
+        {otherDetails && (
+          <div className="government-other-details">
+            <span>Other details</span>
+            <p>{otherDetails}</p>
+          </div>
+        )}
+      </section>
+      <section className="government-detail-section">
+        <h4>Record processing</h4>
+        <Detail label="Program date" value={formatDate(record.recordDate)} />
+        <Detail label="Recorded at" value={formatDateTime(record.createdAt)} />
+        <Detail
+          label="Recorded by"
+          value={record.createdBy ?? 'Not captured for existing record'}
+        />
+        <Detail
+          label="Last updated"
+          value={
+            record.updatedBy
+              ? formatDateTime(record.updatedAt)
+              : 'No updates recorded'
+          }
+        />
+        {record.updatedBy && (
+          <Detail label="Updated by" value={record.updatedBy} />
+        )}
+      </section>
+      {isAdmin && (
+        <div className="record-management-actions">
+          <button className="secondary-button" onClick={onEdit} type="button">
+            <Pencil size={15} /> Edit record
+          </button>
+          <button className="danger-button" onClick={onDelete} type="button">
+            <Trash2 size={15} /> Delete record
+          </button>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function RecordFormDialog({
+  program,
+  initialRecord,
+  busy,
+  onClose,
+  onSave,
+}: {
+  program: Program;
+  initialRecord: RecordDetails | null;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (input: {
+    id?: string;
+    program: Program;
+    fullName: string;
+    address: string;
+    recordDate: string;
+    status: string;
+    details: Record<string, string>;
+  }) => Promise<void>;
+}) {
+  const [fullName, setFullName] = useState(initialRecord?.name ?? '');
+  const [address, setAddress] = useState(
+    String(initialRecord?.raw.Address ?? initialRecord?.streetPurok ?? ''),
+  );
+  const [recordDate, setRecordDate] = useState(
+    initialRecord?.recordDate ??
+      new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 10),
+  );
+  const [status, setStatus] = useState(initialRecord?.status ?? 'pending');
+  const fields = programDetailFields(program);
+  const [details, setDetails] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      fields.map(([key]) => [key, String(initialRecord?.raw[key] ?? '')]),
+    ),
+  );
+  const [otherDetails, setOtherDetails] = useState(
+    String(initialRecord?.raw['Other details'] ?? ''),
+  );
+  const [formError, setFormError] = useState('');
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setFormError('');
+    if (!fullName.trim() || !recordDate) {
+      setFormError('Full name and record date are required.');
+      return;
+    }
+    await onSave({
+      ...(initialRecord ? { id: initialRecord.id } : {}),
+      program,
+      fullName,
+      address,
+      recordDate,
+      status,
+      details: {
+        ...details,
+        'Other details': otherDetails,
+      },
+    });
+  };
+
+  return createPortal(
+    <div className="record-form-backdrop">
+      <section
+        aria-labelledby="record-form-title"
+        aria-modal="true"
+        className="record-form-dialog"
+        role="dialog"
+      >
+        <div className="print-dialog-header">
+          <div>
+            <p className="eyebrow">{programLabel(program)}</p>
+            <h2 id="record-form-title">
+              {initialRecord ? 'Update record' : 'Add record'}
+            </h2>
+          </div>
+          <button
+            aria-label="Close record form"
+            className="icon-button"
+            onClick={onClose}
+            type="button"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <form className="record-form" onSubmit={(event) => void submit(event)}>
+          <label>
+            Full name
+            <input
+              autoFocus
+              maxLength={320}
+              required
+              value={fullName}
+              onChange={(event) => setFullName(event.target.value)}
+            />
+          </label>
+          <label>
+            Address
+            <textarea
+              maxLength={500}
+              rows={2}
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+            />
+          </label>
+          {fields.map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                maxLength={2000}
+                value={details[key] ?? ''}
+                onChange={(event) =>
+                  setDetails((existing) => ({
+                    ...existing,
+                    [key]: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          ))}
+          <label>
+            Other details (optional)
+            <textarea
+              maxLength={2000}
+              rows={3}
+              value={otherDetails}
+              onChange={(event) => setOtherDetails(event.target.value)}
+            />
+          </label>
+          <div className="record-form-row">
+            <label>
+              Program date
+              <input
+                required
+                type="date"
+                value={recordDate}
+                onChange={(event) => setRecordDate(event.target.value)}
+              />
+            </label>
+            <label>
+              Status
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value)}
+              >
+                <option value="pending">Pending</option>
+                <option value="under_review">Under review</option>
+                <option value="approved">Approved</option>
+                <option value="released">Released</option>
+                <option value="claimed">Claimed</option>
+                <option value="denied">Denied</option>
+              </select>
+            </label>
+          </div>
+          <p className="record-form-help">
+            The system automatically records the date, time, and administrator
+            who adds or updates this record.
+          </p>
+          {formError && <ErrorNotice message={formError} />}
+          <div className="record-form-actions">
+            <button
+              className="secondary-button"
+              onClick={onClose}
+              type="button"
+            >
+              Cancel
+            </button>
+            <button className="primary-button" disabled={busy} type="submit">
+              {busy ? 'Saving…' : 'Save record'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
+function DeleteRecordDialog({
+  recordName,
+  programName,
+  busy,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  recordName: string;
+  programName: string;
+  busy: boolean;
+  error: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onCancel();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [busy, onCancel]);
+
+  return createPortal(
+    <div className="delete-confirm-backdrop">
+      <section
+        aria-describedby="delete-confirm-description"
+        aria-labelledby="delete-confirm-title"
+        aria-modal="true"
+        className="delete-confirm-dialog"
+        role="alertdialog"
+      >
+        <div className="delete-confirm-icon">
+          <AlertCircle aria-hidden="true" size={22} />
+        </div>
+        <h2 id="delete-confirm-title">Delete this record?</h2>
+        <p id="delete-confirm-description">
+          This will permanently delete <strong>{recordName}</strong> from{' '}
+          {programName}. This action cannot be undone.
+        </p>
+        {error && (
+          <p className="delete-confirm-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="delete-confirm-actions">
+          <button
+            autoFocus
+            className="secondary-button"
+            disabled={busy}
+            onClick={onCancel}
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            className="danger-button"
+            disabled={busy}
+            onClick={onConfirm}
+            type="button"
+          >
+            <Trash2 aria-hidden="true" size={15} />
+            {busy ? 'Deleting…' : 'Delete record'}
+          </button>
+        </div>
+      </section>
+    </div>,
+    document.body,
   );
 }
 
@@ -1652,6 +2691,8 @@ function Detail({
 
 function ImportWizard() {
   const [program, setProgram] = useState<Program>('AICS');
+  const hasBatchTracking = usesBatchNumbers(program);
+  const [batchNumber, setBatchNumber] = useState('');
   const [selection, setSelection] = useState<Extract<
     WorkbookSelection,
     { cancelled: false }
@@ -1669,6 +2710,7 @@ function ImportWizard() {
     setSelection(null);
     setPreview(null);
     setResult(null);
+    setBatchNumber('');
     setSheetName('');
     try {
       const selected = await load();
@@ -1757,8 +2799,12 @@ function ImportWizard() {
     try {
       const imported = await request<ImportResult>('import:commit', {
         batchId: preview.batchId,
+        ...(hasBatchTracking ? { batchNumber } : {}),
       });
-      setResult(imported);
+      setResult({
+        ...imported,
+        batchNumber: hasBatchTracking ? batchNumber : null,
+      });
       setSelection(null);
       setPreview(null);
     } catch (reason) {
@@ -1774,6 +2820,7 @@ function ImportWizard() {
 
   const changeProgram = (value: Program) => {
     setProgram(value);
+    setBatchNumber('');
     setSelection(null);
     setSheetName('');
     setPreview(null);
@@ -1781,7 +2828,10 @@ function ImportWizard() {
     setError('');
   };
 
-  const canImport = !!preview && preview.rowCount > 0;
+  const canImport =
+    !!preview &&
+    preview.rowCount > 0 &&
+    (!hasBatchTracking || !!batchNumber.trim());
 
   return (
     <div className="page-stack">
@@ -1802,7 +2852,10 @@ function ImportWizard() {
           <CheckCircle2 size={19} />
           <div>
             <strong>Import finished</strong>
-            <span>{result.imported} rows imported</span>
+            <span>
+              {result.imported} rows imported
+              {result.batchNumber ? ` · Batch ${result.batchNumber}` : ''}
+            </span>
           </div>
         </div>
       )}
@@ -1823,11 +2876,18 @@ function ImportWizard() {
               value={program}
               disabled={busy}
               onChange={(event) =>
-                changeProgram(event.target.value === 'TUPAD' ? 'TUPAD' : 'AICS')
+                changeProgram(
+                  PROGRAM_OPTIONS.find(
+                    (option) => option === event.target.value,
+                  ) ?? 'AICS',
+                )
               }
             >
-              <option value="AICS">AICS</option>
-              <option value="TUPAD">TUPAD</option>
+              {PROGRAM_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {programLabel(option)}
+                </option>
+              ))}
             </select>
           </label>
           <button
@@ -1947,6 +3007,22 @@ function ImportWizard() {
               <strong>{preview.rowCount}</strong>
               <span>Rows to import</span>
             </div>
+            {hasBatchTracking && (
+              <label className="batch-number-field">
+                Batch number
+                <input
+                  maxLength={32}
+                  required
+                  value={batchNumber}
+                  onChange={(event) => setBatchNumber(event.target.value)}
+                  placeholder="For example: 64"
+                />
+                <span>
+                  AICS and TUPAD records imported together are grouped under
+                  this number.
+                </span>
+              </label>
+            )}
           </div>
           <div className="table-wrap import-preview-table">
             <table>
@@ -2041,6 +3117,7 @@ function ImportHistoryPage({
             <tr>
               <th>Source file</th>
               <th>Program</th>
+              <th>Batch</th>
               <th>Status</th>
               <th>Imported by</th>
               <th>Date</th>
@@ -2059,8 +3136,11 @@ function ImportHistoryPage({
                   <span
                     className={`program-tag ${batch.program.toLowerCase()}`}
                   >
-                    {batch.program}
+                    {programLabel(batch.program)}
                   </span>
+                </td>
+                <td>
+                  {batch.batchNumber ? `Batch ${batch.batchNumber}` : '—'}
                 </td>
                 <td>
                   <span
@@ -2083,6 +3163,174 @@ function ImportHistoryPage({
         )}
       </div>
     </section>
+  );
+}
+
+function AuditLogPage() {
+  const [entries, setEntries] = useState<AuditLog[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const pageSize = 50;
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await request<AuditLogPageData>('audit:list', {
+        page,
+        pageSize,
+      });
+      setEntries(result.items);
+      setTotal(result.total);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : 'Unable to load audit log.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [page, pageSize]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const describeEntry = (entry: AuditLog): string => {
+    const details = entry.details ?? {};
+    const parts: string[] = [];
+    if (typeof details.program === 'string')
+      parts.push(programLabel(details.program));
+    if (typeof details.recordName === 'string') parts.push(details.recordName);
+    if (typeof details.fullName === 'string') parts.push(details.fullName);
+    if (typeof details.imported === 'number')
+      parts.push(`${details.imported} records imported`);
+    if (typeof details.batchNumber === 'string')
+      parts.push(`Batch ${details.batchNumber}`);
+    if (typeof details.role === 'string')
+      parts.push(readableLabel(details.role));
+    if (details.passwordReset === true) parts.push('Password reset');
+    return parts.join(' · ') || '—';
+  };
+
+  return (
+    <div className="page-stack">
+      <div className="page-intro">
+        <div>
+          <p className="eyebrow">ADMINISTRATOR TOOL</p>
+          <h2>Audit log</h2>
+          <p>
+            Sign-ins, imports, record changes, report exports and prints, and
+            account-management actions with the responsible user and event time.
+          </p>
+        </div>
+        <button
+          className="secondary-button"
+          disabled={loading}
+          onClick={() => void refresh()}
+          type="button"
+        >
+          <RefreshCw size={15} /> Refresh
+        </button>
+      </div>
+      {error && <ErrorNotice message={error} onDismiss={() => setError('')} />}
+      <section className="surface-card table-card audit-card">
+        <div className="table-heading">
+          <h3>Latest activity</h3>
+          <p>
+            {loading
+              ? 'Loading activity…'
+              : `${total.toLocaleString('en-PH')} events recorded`}
+          </p>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date and time</th>
+                <th>User</th>
+                <th>Action</th>
+                <th>Record / details</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((entry) => (
+                <tr key={entry.id}>
+                  <td>{formatDateTime(entry.occurredAt)}</td>
+                  <td>
+                    <strong>{entry.actor || 'System / unavailable'}</strong>
+                    {entry.actorUsername && (
+                      <span className="table-subtext">
+                        @{entry.actorUsername}
+                      </span>
+                    )}
+                  </td>
+                  <td>{entry.action.replace(':', ' · ')}</td>
+                  <td>
+                    <strong>{describeEntry(entry)}</strong>
+                    {entry.entityType && (
+                      <span className="table-subtext">
+                        {readableLabel(entry.entityType)}
+                        {entry.entityId
+                          ? ` · ${entry.entityId.slice(0, 8).toUpperCase()}`
+                          : ''}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <span
+                      className={`batch-status ${entry.result === 'success' ? 'committed' : 'failed'}`}
+                    >
+                      {readableLabel(entry.result)}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!loading && entries.length === 0 && (
+            <EmptyState
+              title="No activity recorded"
+              description="Important system actions will appear here."
+            />
+          )}
+        </div>
+        <div className="pagination">
+          <span>
+            Showing {total === 0 ? 0 : (page - 1) * pageSize + 1}–
+            {Math.min(page * pageSize, total)} of{' '}
+            {total.toLocaleString('en-PH')}
+          </span>
+          <div>
+            <button
+              aria-label="Previous audit page"
+              disabled={loading || page <= 1}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              type="button"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <span className="page-count">
+              Page {page} of {Math.max(1, Math.ceil(total / pageSize))}
+            </span>
+            <button
+              aria-label="Next audit page"
+              disabled={loading || page >= Math.ceil(total / pageSize)}
+              onClick={() =>
+                setPage((current) =>
+                  Math.min(Math.ceil(total / pageSize), current + 1),
+                )
+              }
+              type="button"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
 

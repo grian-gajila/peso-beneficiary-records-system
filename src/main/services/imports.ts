@@ -19,7 +19,11 @@ import {
   importBatches,
   tupadDetails,
 } from '../database/schema';
-import { AppError, type createHandlerFactory } from '../ipc/define-handler';
+import {
+  AppError,
+  auditObject,
+  type createHandlerFactory,
+} from '../ipc/define-handler';
 import type { SessionUser } from '../infrastructure/session-store';
 import type { Program } from '@shared/contracts/ipc';
 
@@ -389,6 +393,18 @@ function findDataStartRow(worksheet: ExcelJS.Worksheet): number | null {
     const firstCell = worksheet.getRow(rowNumber).getCell(1);
     const value = text(cellValue(firstCell));
     if (/^\d+$/.test(value) && Number(value) > 0) return rowNumber;
+    const headerValues = Array.from(
+      { length: worksheet.actualColumnCount },
+      (_, index) =>
+        normalizeHeader(worksheet.getRow(rowNumber).getCell(index + 1).text),
+    );
+    if (
+      headerValues.some((header) =>
+        ['fullname', 'beneficiaryname', 'name'].includes(header),
+      )
+    ) {
+      return rowNumber + 1;
+    }
   }
   return null;
 }
@@ -410,6 +426,23 @@ function matchesTemplate(program: Program, labels: string[]): boolean {
       includes(11, 'id number') &&
       includes(13, 'e-payment') &&
       includes(23, 'relationship to dependent')
+    );
+  }
+
+  if (program !== 'AICS') {
+    const normalized = labels.map(normalizeHeader);
+    return (
+      normalized.some((header) =>
+        ['fullname', 'beneficiaryname', 'name'].includes(header),
+      ) &&
+      normalized.some((header) =>
+        [
+          'address',
+          'completeaddress',
+          'residentialaddress',
+          'fulladdress',
+        ].includes(header),
+      )
     );
   }
 
@@ -464,6 +497,103 @@ function createParsedRow(
   values: CellValue[],
   sourceRowNumber: number,
 ): ParsedRow {
+  if (program !== 'AICS' && program !== 'TUPAD') {
+    const normalizedLabels = labels.map(normalizeHeader);
+    const findColumn = (...names: string[]) =>
+      normalizedLabels.findIndex((header) => names.includes(header));
+    const valueAt = (index: number) => (index < 0 ? '' : text(values[index]));
+    const fullNameIndex = findColumn('fullname', 'beneficiaryname', 'name');
+    let fullName = valueAt(fullNameIndex);
+    if (fullName.includes(',')) {
+      const [last, ...given] = fullName.split(',');
+      fullName = [...given.join(' ').trim().split(/\s+/), last?.trim()]
+        .filter(Boolean)
+        .join(' ');
+    }
+    const nameParts = fullName.split(/\s+/).filter(Boolean);
+    const firstName = (nameParts.shift() ?? '').slice(0, 100);
+    const lastName = (nameParts.pop() ?? firstName).slice(0, 100);
+    const middleName = nameParts.join(' ').slice(0, 100) || null;
+    const addressIndex = findColumn(
+      'address',
+      'completeaddress',
+      'residentialaddress',
+      'fulladdress',
+    );
+    const address = valueAt(addressIndex);
+    const dateIndex = findColumn('date', 'recorddate', 'applicationdate');
+    const recordDate = parseDate(values[dateIndex] ?? '');
+    const firstNameNorm = normalize(firstName);
+    const lastNameNorm = normalize(lastName);
+    const fullNameNorm = normalize(fullName).slice(0, 320);
+    const cityMunicipality = nullableText(
+      values[findColumn('citymunicipality', 'municipality', 'city')],
+      100,
+    );
+    const barangay = nullableText(values[findColumn('barangay')], 100);
+    const raw: Record<string, unknown> = {
+      ...rawRow(program, labels, values, sourceRowNumber),
+      Address: address || null,
+      'Other details':
+        valueAt(findColumn('otherdetails', 'remarks', 'notes')) || null,
+    };
+    if (program === 'RECRUITMENT_ACTIVITY') {
+      raw['Type of requirement'] =
+        valueAt(findColumn('typeofrequirement', 'requirementtype')) || null;
+      raw.Agency = valueAt(findColumn('agency')) || null;
+      raw['Job applied'] =
+        valueAt(findColumn('jobapplied', 'positionappliedfor')) || null;
+    } else if (program === 'LIVELIHOOD') {
+      raw['Type of livelihood'] =
+        valueAt(findColumn('typeoflivelihood', 'livelihoodtype')) || null;
+      raw['Grant amount'] =
+        valueAt(findColumn('grantamount', 'amountofgrant')) || null;
+    } else if (program === 'EDUCATIONAL_ASSISTANCE') {
+      raw['Year level'] = valueAt(findColumn('yearlevel', 'year')) || null;
+      raw.Course = valueAt(findColumn('course', 'programcourse')) || null;
+    }
+    const record = {
+      program,
+      recordDate,
+      lastName,
+      firstName,
+      middleName,
+      extensionName: null,
+      lastNameNorm,
+      firstNameNorm,
+      fullNameNorm,
+      birthdate: null,
+      sex: null,
+      civilStatus: null,
+      region: null,
+      province: nullableText(values[findColumn('province')], 100),
+      cityMunicipality,
+      barangay,
+      district: null,
+      streetPurok: address.slice(0, 200) || null,
+      contactNumber: null,
+      contactNumberNorm: null,
+      rowFingerprint: recordFingerprint(program, {
+        fullNameNorm,
+        birthdate: null,
+        recordDate,
+        barangay,
+        cityMunicipality,
+        contactNumberNorm: null,
+      }),
+      raw,
+    };
+    return {
+      sourceRowNumber,
+      name: fullName || `Unidentified row ${sourceRowNumber}`,
+      record,
+      aics: null,
+      tupad: null,
+      familyMembers: [],
+      fingerprint: record.rowFingerprint,
+    };
+  }
+
   let firstName: string;
   let middleName: string | null;
   let lastName: string;
@@ -959,9 +1089,29 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
   defineHandler('import:commit', {
     adminOnly: true,
     audited: true,
-    run: async ({ batchId }, { user }) => {
+    audit: {
+      entityType: 'import_batch',
+      entityId: (_input, data) => {
+        const batchId = auditObject(data).batchId;
+        return typeof batchId === 'string' ? batchId : null;
+      },
+      details: (input, data) => ({
+        program: auditObject(data).program,
+        imported: auditObject(data).imported,
+        batchNumber: input.batchNumber ?? null,
+      }),
+    },
+    run: async ({ batchId, batchNumber }, { user }) => {
       const administrator = requireAdministrator(user);
       const staged = getStaged(batchId, administrator.userId);
+      const tracksBatchNumber =
+        staged.program === 'AICS' || staged.program === 'TUPAD';
+      if (tracksBatchNumber && !batchNumber) {
+        throw new AppError(
+          'VALIDATION',
+          'Enter a batch number for AICS or TUPAD imports.',
+        );
+      }
       if (!staged.selectedSheet) {
         throw new AppError(
           'VALIDATION',
@@ -1003,6 +1153,7 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
           .insert(importBatches)
           .values({
             program: staged.program,
+            ...(tracksBatchNumber ? { batchNumber } : {}),
             sourceType: 'file',
             fileName: staged.fileName,
             fileSha256: staged.fileSha256,
@@ -1024,6 +1175,7 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
             .insert(beneficiaryRecords)
             .values({
               ...row.record,
+              createdBy: administrator.userId,
               importBatchId: batch.id,
               sourceRowNumber: row.sourceRowNumber,
             })
@@ -1090,6 +1242,7 @@ export function registerImportHandlers(defineHandler: DefineHandler): void {
           batchId: batch.id,
           status: 'committed',
           imported,
+          program: staged.program,
         };
       });
 

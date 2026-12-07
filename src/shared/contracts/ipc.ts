@@ -1,10 +1,31 @@
 import { z } from 'zod';
 import { CHANNELS } from './channels';
 
-export const programSchema = z.enum(['AICS', 'TUPAD']);
-export const programFilterSchema = z.enum(['ALL', 'AICS', 'TUPAD']);
+export const programSchema = z.enum([
+  'AICS',
+  'TUPAD',
+  'RECRUITMENT_ACTIVITY',
+  'LIVELIHOOD',
+  'EDUCATIONAL_ASSISTANCE',
+]);
+export const programFilterSchema = z.enum([
+  'ALL',
+  'AICS',
+  'TUPAD',
+  'RECRUITMENT_ACTIVITY',
+  'LIVELIHOOD',
+  'EDUCATIONAL_ASSISTANCE',
+]);
 export type Program = z.infer<typeof programSchema>;
 export type ProgramFilter = z.infer<typeof programFilterSchema>;
+export const recordStatusSchema = z.enum([
+  'pending',
+  'under_review',
+  'approved',
+  'released',
+  'claimed',
+  'denied',
+]);
 
 /** Every IPC channel the renderer may call. Nothing outside this map is reachable. */
 export const ipcContracts = {
@@ -40,12 +61,60 @@ export const ipcContracts = {
       program: programFilterSchema.default('ALL'),
       municipality: z.string().trim().max(100).optional(),
       barangay: z.string().trim().max(100).optional(),
+      fromDate: z.string().date().optional(),
+      toDate: z.string().date().optional(),
+      batchNumber: z.string().trim().max(32).optional(),
       page: z.number().int().min(1).default(1),
       pageSize: z.number().int().min(10).max(200).default(50),
     }),
     public: false,
   },
   'records:get': { input: z.object({ id: z.string().uuid() }), public: false },
+  'records:batches': {
+    input: z.object({ program: programSchema }),
+    public: false,
+  },
+  'records:create': {
+    input: z.object({
+      program: programSchema,
+      fullName: z.string().trim().min(2).max(320),
+      address: z.string().trim().max(500).default(''),
+      recordDate: z.string().date(),
+      status: recordStatusSchema.default('pending'),
+      details: z.record(z.string(), z.string().max(2000)).default({}),
+    }),
+    public: false,
+  },
+  'records:update': {
+    input: z.object({
+      id: z.string().uuid(),
+      fullName: z.string().trim().min(2).max(320),
+      address: z.string().trim().max(500).default(''),
+      recordDate: z.string().date(),
+      status: recordStatusSchema,
+      details: z.record(z.string(), z.string().max(2000)).default({}),
+    }),
+    public: false,
+  },
+  'records:delete': {
+    input: z.object({ id: z.string().uuid() }),
+    public: false,
+  },
+  'audit:report': {
+    input: z.object({
+      action: z.enum(['export', 'print']),
+      program: programFilterSchema,
+      recordCount: z.number().int().min(0).max(1_000_000),
+    }),
+    public: false,
+  },
+  'audit:list': {
+    input: z.object({
+      page: z.number().int().min(1).default(1),
+      pageSize: z.number().int().min(10).max(100).default(50),
+    }),
+    public: false,
+  },
   'dashboard:summary': { input: z.object({}), public: false },
 
   'import:select-file': {
@@ -75,6 +144,7 @@ export const ipcContracts = {
   'import:commit': {
     input: z.object({
       batchId: z.string().uuid(),
+      batchNumber: z.string().trim().min(1).max(32).optional(),
     }),
     public: false,
   },

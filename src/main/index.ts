@@ -7,6 +7,7 @@ import { auditLogs } from './database/schema';
 import { SessionStore } from './infrastructure/session-store';
 import { createHandlerFactory } from './ipc/define-handler';
 import { registerAuthHandlers } from './services/auth';
+import { registerAuditHandlers } from './services/audit';
 import { registerImportHandlers } from './services/imports';
 import { registerRecordHandlers } from './services/records';
 import { registerUserHandlers } from './services/users';
@@ -86,8 +87,15 @@ app.whenReady().then(() => {
         .values({
           userId: entry.userId,
           action: entry.action,
+          entityType: entry.entityType,
+          entityId: entry.entityId,
           result: entry.result,
-          details: { channel: entry.channel },
+          details: {
+            channel: entry.channel,
+            actorName: entry.actorName,
+            actorUsername: entry.actorUsername,
+            ...entry.details,
+          },
         });
     },
     isTrustedSender: (e) =>
@@ -95,6 +103,7 @@ app.whenReady().then(() => {
   });
 
   registerAuthHandlers(defineHandler);
+  registerAuditHandlers(defineHandler);
   registerRecordHandlers(defineHandler);
   registerImportHandlers(defineHandler);
   registerUserHandlers(defineHandler);

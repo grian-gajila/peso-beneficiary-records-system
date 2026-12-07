@@ -76,6 +76,10 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
 
   defineHandler('auth:login', {
     audited: true,
+    audit: {
+      details: (input) => ({ username: input.username }),
+      failureDetails: (input) => ({ username: input.username }),
+    },
     run: async (input, { sessions }) => {
       const db = getDatabase();
       const username = input.username.toLowerCase();
@@ -165,6 +169,7 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
   });
 
   defineHandler('auth:logout', {
+    audited: true,
     run: async (_input, { sessions }) => {
       sessions.destroy();
       return { loggedOut: true };

@@ -3,7 +3,11 @@ import { and, eq, ne, sql } from 'drizzle-orm';
 import { getDatabase } from '../database/client';
 import { users } from '../database/schema';
 import type { SessionUser } from '../infrastructure/session-store';
-import { AppError, type createHandlerFactory } from '../ipc/define-handler';
+import {
+  AppError,
+  auditObject,
+  type createHandlerFactory,
+} from '../ipc/define-handler';
 
 type DefineHandler = ReturnType<typeof createHandlerFactory>;
 
@@ -47,6 +51,17 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
   defineHandler('users:create', {
     adminOnly: true,
     audited: true,
+    audit: {
+      entityType: 'user',
+      entityId: (_input, data) => {
+        const userId = auditObject(data).userId;
+        return typeof userId === 'string' ? userId : null;
+      },
+      details: (input) => ({
+        fullName: input.fullName,
+        role: input.role,
+      }),
+    },
     run: async (input, { user }) => {
       requireAdministrator(user);
       const passwordHash = await hash(input.password);
@@ -75,6 +90,21 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
   defineHandler('users:update', {
     adminOnly: true,
     audited: true,
+    audit: {
+      entityType: 'user',
+      entityId: (_input, data) => {
+        const userId = auditObject(data).userId;
+        return typeof userId === 'string' ? userId : null;
+      },
+      details: (_input, data) => {
+        const result = auditObject(data);
+        return {
+          fullName: result.fullName,
+          role: result.role,
+          isActive: result.isActive,
+        };
+      },
+    },
     run: async (input, { user, sessions }) => {
       const administrator = requireAdministrator(user);
       let updated: {
@@ -193,6 +223,14 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
   defineHandler('users:reset-password', {
     adminOnly: true,
     audited: true,
+    audit: {
+      entityType: 'user',
+      entityId: (_input, data) => {
+        const userId = auditObject(data).userId;
+        return typeof userId === 'string' ? userId : null;
+      },
+      details: () => ({ passwordReset: true }),
+    },
     run: async ({ userId, password }, { user }) => {
       requireAdministrator(user);
       const passwordHash = await hash(password);
