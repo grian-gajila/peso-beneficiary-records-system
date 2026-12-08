@@ -25,6 +25,7 @@ import {
   auditObject,
   type createHandlerFactory,
 } from '../ipc/define-handler';
+import { validateProgramRecordFields } from '@shared/contracts/record-validation';
 
 type DefineHandler = ReturnType<typeof createHandlerFactory>;
 
@@ -562,6 +563,17 @@ export function registerRecordHandlers(defineHandler: DefineHandler): void {
           'INTERNAL',
           'The selected record details are invalid.',
         );
+      const validationIssues = validateProgramRecordFields(
+        existing.program,
+        input.address,
+        input.details,
+      );
+      if (validationIssues.length) {
+        throw new AppError(
+          'VALIDATION',
+          validationIssues.map((issue) => issue.message).join(' '),
+        );
+      }
       const [updated] = await db
         .update(beneficiaryRecords)
         .set({

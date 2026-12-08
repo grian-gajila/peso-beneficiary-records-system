@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CHANNELS } from './channels';
+import { validateProgramRecordFields } from './record-validation';
 
 export const programSchema = z.enum([
   'AICS',
@@ -75,14 +76,31 @@ export const ipcContracts = {
     public: false,
   },
   'records:create': {
-    input: z.object({
-      program: programSchema,
-      fullName: z.string().trim().min(2).max(320),
-      address: z.string().trim().max(500).default(''),
-      recordDate: z.string().date(),
-      status: recordStatusSchema.default('pending'),
-      details: z.record(z.string(), z.string().max(2000)).default({}),
-    }),
+    input: z
+      .object({
+        program: programSchema,
+        fullName: z.string().trim().min(2).max(320),
+        address: z.string().trim().max(500).default(''),
+        recordDate: z.string().date(),
+        status: recordStatusSchema.default('pending'),
+        details: z.record(z.string(), z.string().max(2000)).default({}),
+      })
+      .superRefine((input, context) => {
+        for (const issue of validateProgramRecordFields(
+          input.program,
+          input.address,
+          input.details,
+        )) {
+          context.addIssue({
+            code: 'custom',
+            path:
+              issue.field === 'address'
+                ? ['address']
+                : ['details', issue.detailKey],
+            message: issue.message,
+          });
+        }
+      }),
     public: false,
   },
   'records:update': {

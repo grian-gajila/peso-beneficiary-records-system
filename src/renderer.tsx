@@ -44,6 +44,7 @@ import type {
   Program,
   ProgramFilter,
 } from './shared/contracts/ipc';
+import { validateProgramRecordFields } from './shared/contracts/record-validation';
 import { ipcContracts } from './shared/contracts/ipc';
 
 const loginFormSchema = ipcContracts['auth:login'].input;
@@ -2365,20 +2366,35 @@ function RecordFormDialog({
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFormError('');
-    if (!fullName.trim() || !recordDate) {
-      setFormError('Full name and record date are required.');
+    if (fullName.trim().length < 2) {
+      setFormError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (!recordDate) {
+      setFormError('Program date is required.');
+      return;
+    }
+    const validationIssues = validateProgramRecordFields(
+      program,
+      address,
+      details,
+    );
+    if (validationIssues.length) {
+      setFormError(validationIssues.map((issue) => issue.message).join(' '));
       return;
     }
     await onSave({
       ...(initialRecord ? { id: initialRecord.id } : {}),
       program,
-      fullName,
-      address,
+      fullName: fullName.trim(),
+      address: address.trim(),
       recordDate,
       status,
       details: {
-        ...details,
-        'Other details': otherDetails,
+        ...Object.fromEntries(
+          Object.entries(details).map(([key, value]) => [key, value.trim()]),
+        ),
+        'Other details': otherDetails.trim(),
       },
     });
   };
@@ -2409,29 +2425,35 @@ function RecordFormDialog({
         </div>
         <form className="record-form" onSubmit={(event) => void submit(event)}>
           <label>
-            Full name
+            Full name *
             <input
               autoFocus
               maxLength={320}
+              minLength={2}
               required
               value={fullName}
               onChange={(event) => setFullName(event.target.value)}
             />
           </label>
           <label>
-            Address
+            Address *
             <textarea
               maxLength={500}
               rows={2}
+              required
               value={address}
               onChange={(event) => setAddress(event.target.value)}
             />
           </label>
           {fields.map(([key, label]) => (
             <label key={key}>
-              {label}
+              {label} *
               <input
                 maxLength={2000}
+                min={key === 'Grant amount' ? '0.01' : undefined}
+                required
+                step={key === 'Grant amount' ? '0.01' : undefined}
+                type={key === 'Grant amount' ? 'number' : 'text'}
                 value={details[key] ?? ''}
                 onChange={(event) =>
                   setDetails((existing) => ({
@@ -2453,7 +2475,7 @@ function RecordFormDialog({
           </label>
           <div className="record-form-row">
             <label>
-              Program date
+              Program date *
               <input
                 required
                 type="date"
