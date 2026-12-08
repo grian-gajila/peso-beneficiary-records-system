@@ -71,10 +71,6 @@ backups. Build the Windows installer with:
 npm run make:win
 ```
 
-For installer-layout testing only, `npm run make:win:draft` builds a separately named
-draft preview under `out/installer-draft/`. Do not distribute or use that preview with
-live beneficiary information.
-
 The installer is per-user and does not require the PostgreSQL server to be separately
 installed. On uninstall, it warns that the local database may be permanently deleted;
 the user can choose to keep it. Database migrations run automatically on application
