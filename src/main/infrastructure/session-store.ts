@@ -7,6 +7,7 @@ export interface SessionUser {
   username: string;
   fullName: string;
   role: UserRole;
+  securityVersion: number;
 }
 
 interface Entry {

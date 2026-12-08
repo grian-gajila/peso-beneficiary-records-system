@@ -6,6 +6,7 @@ directories:
 artifactName: ${productName}-${version}-Setup.${ext}
 win:
   icon: icon.ico
+forceCodeSigning: true
 nsis:
   oneClick: false
   perMachine: false

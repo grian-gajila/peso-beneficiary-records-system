@@ -49,6 +49,7 @@ export interface HandlerContext {
 interface Deps {
   sessions: SessionStore;
   audit: AuditSink;
+  validateSession: (user: SessionUser) => Promise<SessionUser | null>;
   /** Only accept calls from our own renderer frame. */
   isTrustedSender: (event: IpcMainInvokeEvent) => boolean;
 }
@@ -90,6 +91,16 @@ export function createHandlerFactory(deps: Deps) {
         input = contract.input.parse(raw ?? {}) as IpcInput<C>;
 
         user = deps.sessions.touch();
+        if (user && (!contract.public || channel === 'auth:session')) {
+          const currentUser = await deps.validateSession(user);
+          if (!currentUser) {
+            deps.sessions.destroy();
+            user = null;
+          } else {
+            user = currentUser;
+            deps.sessions.updateUser(currentUser);
+          }
+        }
         userId = user?.userId ?? null;
         if (!contract.public && !user)
           throw new AppError('UNAUTHENTICATED', 'Please sign in.');

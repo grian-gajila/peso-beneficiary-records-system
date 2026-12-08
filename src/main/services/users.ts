@@ -113,6 +113,7 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
         username: string;
         role: 'admin' | 'staff';
         isActive: boolean;
+        securityVersion: number;
       };
       try {
         updated = await getDatabase().transaction(async (tx) => {
@@ -122,6 +123,7 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
               id: users.id,
               role: users.role,
               isActive: users.isActive,
+              securityVersion: users.securityVersion,
             })
             .from(users)
             .where(eq(users.id, input.userId))
@@ -174,6 +176,9 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
             }
           }
 
+          const revokesSessions =
+            existing.role !== input.role ||
+            existing.isActive !== input.isActive;
           const [result] = await tx
             .update(users)
             .set({
@@ -181,10 +186,16 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
               username: input.username.toLowerCase(),
               role: input.role,
               isActive: input.isActive,
+              securityVersion: revokesSessions
+                ? sql`${users.securityVersion} + 1`
+                : users.securityVersion,
               updatedAt: new Date(),
             })
             .where(eq(users.id, input.userId))
-            .returning({ id: users.id });
+            .returning({
+              id: users.id,
+              securityVersion: users.securityVersion,
+            });
 
           if (!result) {
             throw new AppError(
@@ -199,6 +210,7 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
             username: input.username.toLowerCase(),
             role: input.role,
             isActive: input.isActive,
+            securityVersion: result.securityVersion,
           };
         });
       } catch (error) {
@@ -214,6 +226,7 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
           fullName: updated.fullName,
           username: updated.username,
           role: updated.role,
+          securityVersion: updated.securityVersion,
         });
       }
       return updated;
@@ -240,6 +253,7 @@ export function registerUserHandlers(defineHandler: DefineHandler): void {
           passwordHash,
           failedAttempts: 0,
           lockedUntil: null,
+          securityVersion: sql`${users.securityVersion} + 1`,
           updatedAt: new Date(),
         })
         .where(eq(users.id, userId))

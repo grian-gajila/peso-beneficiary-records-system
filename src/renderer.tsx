@@ -1,19 +1,13 @@
-import { Fragment, StrictMode, useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { createRoot } from 'react-dom/client';
-import { z } from 'zod';
 import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   CircleHelp,
+  ClipboardList,
   Database,
   Download,
-  Eye,
-  EyeOff,
   FileClock,
   FileSpreadsheet,
   LayoutDashboard,
@@ -24,12 +18,26 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Upload,
   Trash2,
+  Upload,
   UserCog,
   UsersRound,
   X,
 } from 'lucide-react';
+import { Fragment, StrictMode, useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { z } from 'zod';
+import {
+  Detail,
+  EmptyState,
+  ErrorNotice,
+  NavButton,
+  PasswordInput,
+  StatCard,
+} from './renderer/components/ui';
+import logo from './assets/peso-logo.png';
+import './index.css';
 import type {
   IpcChannel,
   IpcResult,
@@ -37,8 +45,6 @@ import type {
   ProgramFilter,
 } from './shared/contracts/ipc';
 import { ipcContracts } from './shared/contracts/ipc';
-import logo from './assets/peso-logo.png';
-import './index.css';
 
 const loginFormSchema = ipcContracts['auth:login'].input;
 const initialAdminFormSchema = ipcContracts['auth:setup-admin'].input
@@ -872,69 +878,6 @@ function InitialAdminForm({
   );
 }
 
-function PasswordInput({
-  autoComplete,
-  onChange,
-  value,
-}: {
-  autoComplete: 'current-password' | 'new-password';
-  onChange: (value: string) => void;
-  value: string;
-}) {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    if (!value) setVisible(false);
-  }, [value]);
-
-  return (
-    <span className="password-input-wrap">
-      <input
-        autoComplete={autoComplete}
-        type={visible ? 'text' : 'password'}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      <button
-        aria-label={visible ? 'Hide password' : 'Show password'}
-        aria-pressed={visible}
-        className="password-visibility-toggle"
-        onClick={() => setVisible((current) => !current)}
-        type="button"
-      >
-        {visible ? (
-          <EyeOff aria-hidden="true" size={16} />
-        ) : (
-          <Eye aria-hidden="true" size={16} />
-        )}
-      </button>
-    </span>
-  );
-}
-
-function NavButton({
-  active,
-  icon,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  icon: React.ReactNode;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      className={`nav-item ${active ? 'active' : ''}`}
-      type="button"
-      onClick={onClick}
-    >
-      {icon}
-      <span>{children}</span>
-    </button>
-  );
-}
-
 function pageTitle(page: Page): string {
   return {
     dashboard: 'Dashboard',
@@ -984,9 +927,7 @@ function DashboardPage({ navigate }: { navigate: (page: Page) => void }) {
         <div>
           <p className="eyebrow">OVERVIEW</p>
           <h2>Records at a glance</h2>
-          <p>
-            Counts below come directly from your connected PostgreSQL database.
-          </p>
+          <p>Counts below come directly from your connected database</p>
         </div>
         <button
           className="secondary-button"
@@ -1107,27 +1048,6 @@ function DashboardPage({ navigate }: { navigate: (page: Page) => void }) {
         </section>
       </div>
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  loading,
-  icon,
-}: {
-  label: string;
-  value: number | undefined;
-  loading: boolean;
-  icon: React.ReactNode;
-}) {
-  return (
-    <article className="stat-card">
-      <div className="stat-icon">{icon}</div>
-      <span>{label}</span>
-      <strong>{loading ? '…' : (value ?? 0).toLocaleString('en-PH')}</strong>
-      <small>From connected database</small>
-    </article>
   );
 }
 
@@ -1441,70 +1361,30 @@ function SearchPage({
   const exportPage = async () => {
     if (!rows.length) return;
     try {
-      await request('audit:report', {
-        action: 'export',
+      const result = await request<{ cancelled: boolean }>('records:export', {
         program,
-        recordCount: rows.length,
+        page,
+        rows: rows.map((record) => ({
+          name: record.name,
+          program: record.program,
+          address: record.address,
+          streetPurok: record.streetPurok,
+          birthdate: record.birthdate,
+          cityMunicipality: record.cityMunicipality,
+          barangay: record.barangay,
+          recordDate: record.recordDate,
+          status: record.status,
+          batchNumber: record.batchNumber,
+          programDetails: record.programDetails,
+        })),
       });
+      if (result.cancelled) return;
+      onError('');
     } catch (reason) {
       onError(
-        reason instanceof Error
-          ? `Export was not started because its audit entry could not be saved: ${reason.message}`
-          : 'Export was not started because its audit entry could not be saved.',
+        reason instanceof Error ? reason.message : 'Unable to export records.',
       );
-      return;
     }
-    onError('');
-    const escape = (value: string) => {
-      const safeValue = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value;
-      return `"${safeValue.replaceAll('"', '""')}"`;
-    };
-    const detailFields = programExportFields(program);
-    const showBatch = program === 'ALL' || hasBatches;
-    const showStatus = program === 'ALL' || !usesBatchNumbers(program);
-    const showLocality = program === 'ALL' || hasBatches;
-    const data = [
-      [
-        'Name',
-        'Program',
-        'Address',
-        'Birth date',
-        ...(showLocality ? ['Municipality', 'Barangay'] : []),
-        'Record date',
-        ...(showStatus ? ['Status'] : []),
-        ...(showBatch ? ['Batch'] : []),
-        ...detailFields,
-      ],
-      ...rows.map((record) => [
-        record.name,
-        programLabel(record.program),
-        record.address ?? record.streetPurok ?? '',
-        record.birthdate ?? '',
-        ...(showLocality
-          ? [record.cityMunicipality ?? '', record.barangay ?? '']
-          : []),
-        record.recordDate ?? '',
-        ...(showStatus
-          ? [
-              usesBatchNumbers(record.program)
-                ? ''
-                : readableLabel(record.status),
-            ]
-          : []),
-        ...(showBatch ? [record.batchNumber ?? ''] : []),
-        ...detailFields.map((field) => record.programDetails[field] ?? ''),
-      ]),
-    ]
-      .map((row) => row.map(escape).join(','))
-      .join('\r\n');
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(
-      new Blob([data], { type: 'text/csv;charset=utf-8' }),
-    );
-    link.href = url;
-    link.download = `${program.toLowerCase()}-records-page-${page}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -1849,6 +1729,7 @@ function PrintRecordsDialog({
   const [loading, setLoading] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [error, setError] = useState('');
+  const [printNotice, setPrintNotice] = useState('');
   const pageRangeSchema = z
     .object({
       fromPage: z.number().int().min(1).max(pageCount),
@@ -1913,21 +1794,32 @@ function PrintRecordsDialog({
     if (!previewPages) return;
     setPrinting(true);
     setError('');
+    setPrintNotice('');
     try {
-      await request('audit:report', {
-        action: 'print',
+      const result = await request<{
+        success: boolean;
+        failureReason: string | null;
+      }>('records:print', {
         program,
         recordCount: previewPages.reduce(
           (totalRows, page) => totalRows + page.items.length,
           0,
         ),
       });
-      window.print();
+      if (result.success) {
+        setPrintNotice(
+          'The print job was sent to the system. Physical output cannot be verified.',
+        );
+      } else if (result.failureReason === 'cancelled') {
+        setPrintNotice('Printing was cancelled.');
+      } else {
+        setError(
+          `Printing failed: ${result.failureReason ?? 'Unknown error'}.`,
+        );
+      }
     } catch (reason) {
       setError(
-        reason instanceof Error
-          ? `Printing was not started because its audit entry could not be saved: ${reason.message}`
-          : 'Printing was not started because its audit entry could not be saved.',
+        reason instanceof Error ? reason.message : 'Unable to print records.',
       );
     } finally {
       setPrinting(false);
@@ -1986,6 +1878,11 @@ function PrintRecordsDialog({
             {error && (
               <p className="print-range-error" role="alert">
                 {error}
+              </p>
+            )}
+            {printNotice && (
+              <p className="print-range-notice" role="status">
+                {printNotice}
               </p>
             )}
             <div className="print-preview-scroll">
@@ -2674,21 +2571,6 @@ function DeleteRecordDialog({
   );
 }
 
-function Detail({
-  label,
-  value,
-}: {
-  label: string;
-  value: string | null | undefined;
-}) {
-  return (
-    <div className="detail-row">
-      <span>{label}</span>
-      <strong>{value || '—'}</strong>
-    </div>
-  );
-}
-
 function ImportWizard() {
   const [program, setProgram] = useState<Program>('AICS');
   const hasBatchTracking = usesBatchNumbers(program);
@@ -3211,6 +3093,11 @@ function AuditLogPage() {
     if (typeof details.role === 'string')
       parts.push(readableLabel(details.role));
     if (details.passwordReset === true) parts.push('Password reset');
+    if (typeof details.recordCount === 'number')
+      parts.push(`${details.recordCount} records`);
+    if (typeof details.fileName === 'string') parts.push(details.fileName);
+    if (typeof details.outcomeNote === 'string')
+      parts.push(details.outcomeNote);
     return parts.join(' · ') || '—';
   };
 
@@ -3281,9 +3168,13 @@ function AuditLogPage() {
                   </td>
                   <td>
                     <span
-                      className={`batch-status ${entry.result === 'success' ? 'committed' : 'failed'}`}
+                      className={`batch-status ${entry.result === 'failure' ? 'failed' : entry.result === 'success' ? 'committed' : 'staged'}`}
                     >
-                      {readableLabel(entry.result)}
+                      {entry.result === 'started'
+                        ? 'Started'
+                        : entry.result === 'success'
+                          ? 'Succeeded'
+                          : readableLabel(entry.result)}
                     </span>
                   </td>
                 </tr>
@@ -3942,42 +3833,6 @@ function HelpPage() {
         importing records.
       </p>
     </section>
-  );
-}
-
-function EmptyState({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="empty-state">
-      <Search size={22} />
-      <strong>{title}</strong>
-      <span>{description}</span>
-    </div>
-  );
-}
-
-function ErrorNotice({
-  message,
-  onDismiss,
-}: {
-  message: string;
-  onDismiss?: () => void;
-}) {
-  return (
-    <div className="error-notice" role="alert">
-      <AlertCircle size={17} />
-      <span>{message}</span>
-      {onDismiss && (
-        <button type="button" onClick={onDismiss} aria-label="Dismiss error">
-          <X size={15} />
-        </button>
-      )}
-    </div>
   );
 }
 

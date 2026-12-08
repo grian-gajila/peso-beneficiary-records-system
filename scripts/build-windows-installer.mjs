@@ -4,6 +4,16 @@ import { resolve } from 'node:path';
 
 const root = process.cwd();
 const draftBuild = process.argv.includes('--draft');
+if (!draftBuild && !process.env.CSC_LINK && !process.env.WIN_CSC_LINK) {
+  throw new Error(
+    'A Windows signing certificate is required for release installers. Configure CSC_LINK or WIN_CSC_LINK; use npm run make:win:draft only for internal testing.',
+  );
+}
+if (draftBuild) {
+  console.warn(
+    'Building an unsigned draft installer. Do not distribute this installer as a government release.',
+  );
+}
 const buildIdentifier = `${Date.now()}-${process.pid}`;
 process.env.PESO_BUILD_IDENTIFIER = buildIdentifier;
 

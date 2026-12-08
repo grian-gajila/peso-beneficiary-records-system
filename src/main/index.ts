@@ -1,15 +1,17 @@
 import { app, BrowserWindow, session } from 'electron';
+import { eq } from 'drizzle-orm';
 import { join } from 'node:path';
 import { stopLocalPostgres } from './database/local-postgres';
 import { isPackagedApp } from './runtime';
 import { getDatabase, pool } from './database/client';
-import { auditLogs } from './database/schema';
+import { auditLogs, users } from './database/schema';
 import { SessionStore } from './infrastructure/session-store';
 import { createHandlerFactory } from './ipc/define-handler';
 import { registerAuthHandlers } from './services/auth';
 import { registerAuditHandlers } from './services/audit';
 import { registerImportHandlers } from './services/imports';
 import { registerRecordHandlers } from './services/records';
+import { registerReportHandlers } from './services/reports';
 import { registerUserHandlers } from './services/users';
 
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
@@ -81,6 +83,36 @@ app.whenReady().then(() => {
   const sessions = new SessionStore(IDLE_TIMEOUT_MS);
   const defineHandler = createHandlerFactory({
     sessions,
+    validateSession: async (sessionUser) => {
+      const [currentUser] = await getDatabase()
+        .select({
+          userId: users.id,
+          username: users.username,
+          fullName: users.fullName,
+          role: users.role,
+          isActive: users.isActive,
+          securityVersion: users.securityVersion,
+        })
+        .from(users)
+        .where(eq(users.id, sessionUser.userId))
+        .limit(1);
+      if (
+        !currentUser ||
+        !currentUser.isActive ||
+        currentUser.role !== sessionUser.role ||
+        currentUser.securityVersion !== sessionUser.securityVersion ||
+        (currentUser.role !== 'admin' && currentUser.role !== 'staff')
+      ) {
+        return null;
+      }
+      return {
+        userId: currentUser.userId,
+        username: currentUser.username,
+        fullName: currentUser.fullName,
+        role: currentUser.role,
+        securityVersion: currentUser.securityVersion,
+      };
+    },
     audit: async (entry) => {
       await getDatabase()
         .insert(auditLogs)
@@ -105,6 +137,7 @@ app.whenReady().then(() => {
   registerAuthHandlers(defineHandler);
   registerAuditHandlers(defineHandler);
   registerRecordHandlers(defineHandler);
+  registerReportHandlers(defineHandler);
   registerImportHandlers(defineHandler);
   registerUserHandlers(defineHandler);
 

@@ -100,11 +100,37 @@ export const ipcContracts = {
     input: z.object({ id: z.string().uuid() }),
     public: false,
   },
-  'audit:report': {
+  'records:export': {
     input: z.object({
-      action: z.enum(['export', 'print']),
       program: programFilterSchema,
-      recordCount: z.number().int().min(0).max(1_000_000),
+      page: z.number().int().min(1).max(100_000),
+      rows: z
+        .array(
+          z.object({
+            name: z.string().max(320),
+            program: programSchema,
+            address: z.string().max(500).nullable(),
+            streetPurok: z.string().max(200).nullable(),
+            birthdate: z.string().max(32).nullable(),
+            cityMunicipality: z.string().max(100).nullable(),
+            barangay: z.string().max(100).nullable(),
+            recordDate: z.string().max(32).nullable(),
+            status: z.string().max(32),
+            batchNumber: z.string().max(32).nullable(),
+            programDetails: z
+              .record(z.string().max(100), z.string().max(2000).nullable())
+              .refine((details) => Object.keys(details).length <= 32),
+          }),
+        )
+        .min(1)
+        .max(200),
+    }),
+    public: false,
+  },
+  'records:print': {
+    input: z.object({
+      program: programFilterSchema,
+      recordCount: z.number().int().min(1).max(200),
     }),
     public: false,
   },

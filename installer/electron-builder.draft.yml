@@ -1,0 +1,3 @@
+extends: ./electron-builder.yml
+artifactName: ${productName}-${version}-DRAFT-Setup.${ext}
+forceCodeSigning: false

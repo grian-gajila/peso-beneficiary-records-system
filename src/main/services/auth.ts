@@ -12,6 +12,15 @@ const dummyHash = hash(randomBytes(32).toString('hex'));
 
 type DefineHandler = ReturnType<typeof createHandlerFactory>;
 
+function publicUser(user: SessionUser) {
+  return {
+    userId: user.userId,
+    username: user.username,
+    fullName: user.fullName,
+    role: user.role,
+  };
+}
+
 export function registerAuthHandlers(defineHandler: DefineHandler): void {
   defineHandler('auth:setup-status', {
     run: async () => {
@@ -53,6 +62,7 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
             username: users.username,
             fullName: users.fullName,
             role: users.role,
+            securityVersion: users.securityVersion,
           });
         if (!created) {
           throw new AppError(
@@ -68,9 +78,10 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
         username: admin.username,
         fullName: admin.fullName,
         role: 'admin',
+        securityVersion: admin.securityVersion,
       };
       sessions.create(sessionUser);
-      return sessionUser;
+      return publicUser(sessionUser);
     },
   });
 
@@ -162,9 +173,10 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
         username: user.username,
         fullName: user.fullName,
         role: user.role,
+        securityVersion: user.securityVersion,
       };
       sessions.create(sessionUser);
-      return sessionUser;
+      return publicUser(sessionUser);
     },
   });
 
@@ -177,6 +189,9 @@ export function registerAuthHandlers(defineHandler: DefineHandler): void {
   });
 
   defineHandler('auth:session', {
-    run: async (_input, { sessions }) => ({ user: sessions.touch() }),
+    run: async (_input, { sessions }) => {
+      const user = sessions.touch();
+      return { user: user ? publicUser(user) : null };
+    },
   });
 }
